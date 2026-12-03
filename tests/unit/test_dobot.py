@@ -5,12 +5,13 @@ The Client is fully replaced by a MagicMock. The tests check whether the API cal
 Client methods with the right arguments. `sleep` is patched so the tests do not wait.
 """
 
+import itertools
 import unittest
 from types import SimpleNamespace
 from unittest.mock import call, patch
 
 from DobotHub.dobot import Dobot, find_port
-from DobotHub.exceptions import DobotConnectionError, DobotError
+from DobotHub.exceptions import DobotConnectionError, DobotError, DobotTimeoutError
 from DobotHub.types import GP2, GP4, MODE_PTP, Joints, Pose, Position
 
 
@@ -148,6 +149,69 @@ class TestWait(DobotTestCase):
         self.assertEqual(self.client.get_current_queue_index.call_count, 4)
 
 
+class TestWaitTimeout(DobotTestCase):
+    """wait() raises DobotTimeoutError after timeout seconds without progress."""
+
+    def setUp(self):
+        """Fake clock that advances 6 s per call; queue stuck at index 3, marker 5."""
+        super().setUp()
+        time_patcher = patch("DobotHub.dobot.time", side_effect=itertools.count(0, 6))
+        time_patcher.start()
+        self.addCleanup(time_patcher.stop)
+        self.client.wait.return_value = 5
+        self.client.get_current_queue_index.return_value = 3
+        self.client.get_pose.return_value = (200, 0, 50, 0, 0, 0, 0, 0)
+
+    def test_default_timeout_is_10_s(self):
+        """The default timeout is 10 s."""
+        self.assertEqual(self.bot.wait_timeout, 10.0)
+
+    def test_raises_without_progress(self):
+        """Neither queue index nor pose changes -> DobotTimeoutError (a DobotError)."""
+        with self.assertRaises(DobotTimeoutError) as ctx:
+            self.bot.wait()
+        self.assertIsInstance(ctx.exception, DobotError)
+        self.assertIn("waiting for 5", str(ctx.exception))
+
+    def test_moving_arm_resets_timeout(self):
+        """A changing pose counts as progress, even if the queue index stays the same."""
+        self.client.get_current_queue_index.side_effect = [3, 3, 3, 3, 5]
+        self.client.get_pose.side_effect = [(200 + i, 0, 50, 0, 0, 0, 0, 0) for i in range(4)]
+        self.bot.wait()                                  # 24 s in total, but no 10 s standstill
+
+    def test_queue_progress_resets_timeout(self):
+        """A rising queue index counts as progress."""
+        self.client.get_current_queue_index.side_effect = [1, 2, 3, 4, 5]
+        self.bot.wait()
+
+    def test_custom_timeout(self):
+        """wait(timeout=...) overrides the default; a long timeout does not raise here."""
+        self.client.get_current_queue_index.side_effect = [3, 3, 3, 5]
+        self.bot.wait(timeout=100)
+        self.client.get_current_queue_index.side_effect = None
+        with self.assertRaises(DobotTimeoutError):
+            self.bot.wait(timeout=1)
+
+    def test_rail_position_polled_only_when_enabled(self):
+        """The rail position is part of the progress check only while the rail is enabled."""
+        self.client.get_current_queue_index.side_effect = [3, 5]
+        self.bot.wait()
+        self.client.get_sliding_rail_pose.assert_not_called()
+
+        self.bot.rail_enable(wait=False)
+        self.client.get_sliding_rail_pose.return_value = 100.0
+        self.client.get_current_queue_index.side_effect = [3, 5]
+        self.bot.wait()
+        self.client.get_sliding_rail_pose.assert_called()
+
+    def test_moving_rail_resets_timeout(self):
+        """A moving rail counts as progress while the arm stands still."""
+        self.bot.rail_enable(wait=False)
+        self.client.get_current_queue_index.side_effect = [3, 3, 3, 3, 5]
+        self.client.get_sliding_rail_pose.side_effect = [100.0, 120.0, 140.0, 160.0]
+        self.bot.wait()
+
+
 class TestMotion(WaitPatchedTestCase):
     """Homing, point-to-point motion, paths and jog."""
 
@@ -226,6 +290,55 @@ class TestMotion(WaitPatchedTestCase):
         """jog() with an unknown axis raises KeyError."""
         with self.assertRaises(KeyError):
             self.bot.jog("a", 1)
+
+
+class TestSafeMove(WaitPatchedTestCase):
+    """safe_move(): up, horizontal at safe height, down."""
+
+    def setUp(self):
+        """Current arm pose (200, 0, 30, 0)."""
+        super().setUp()
+        self.client.get_pose.return_value = (200, 0, 30, 0, 0, 0, 0, 0)
+
+    def ptp_calls(self):
+        """Returns the PTP commands sent to the Client."""
+        return self.client.set_point_to_point_command.call_args_list
+
+    def test_default_safe_height(self):
+        """safe_move() lifts to self.safe_z, moves horizontally, then lowers; all linear."""
+        self.bot.safe_move(250, 50, 20, 10)
+        line = MODE_PTP.MOVL_XYZ
+        self.assertEqual(self.ptp_calls(), [
+            call(line, 200, 0, 100.0, 0),     # up at the start position, r unchanged
+            call(line, 250, 50, 100.0, 10),   # horizontal at safe height, rotates r
+            call(line, 250, 50, 20, 10),      # down to the target
+        ])
+        self.assertEqual(self.wait.call_count, 2)   # before reading the pose and at the end
+
+    def test_custom_safe_height(self):
+        """safe_z overrides the default travel height."""
+        self.bot.safe_move(250, 50, 20, 0, safe_z=80)
+        self.assertEqual([c.args[3] for c in self.ptp_calls()], [80, 80, 20])
+
+    def test_safe_z_attribute(self):
+        """Changing bot.safe_z changes the default travel height."""
+        self.bot.safe_z = 120
+        self.bot.safe_move(250, 50, 20, 0)
+        self.assertEqual(self.ptp_calls()[1].args[3], 120)
+
+    def test_height_not_below_start_or_target(self):
+        """The travel height is at least the start z and the target z."""
+        self.client.get_pose.return_value = (200, 0, 130, 0, 0, 0, 0, 0)
+        self.bot.safe_move(250, 50, 20, 0)
+        self.assertEqual(self.ptp_calls()[1].args[3], 130)
+        self.client.set_point_to_point_command.reset_mock()
+        self.bot.safe_move(250, 50, 140, 0)
+        self.assertEqual(self.ptp_calls()[1].args[3], 140)
+
+    def test_without_wait(self):
+        """safe_move(wait=False) only waits before reading the pose."""
+        self.bot.safe_move(250, 50, 20, 0, wait=False)
+        self.wait.assert_called_once()
 
 
 class TestAlarms(DobotTestCase):
@@ -308,6 +421,92 @@ class TestConveyor(DobotTestCase):
         self.bot.conveyor_distance(-25, speed=50)
         self.assertEqual(self.client.set_conveyor_speed.call_args_list, [call(-50, 0), call(0, 0)])
         self.sleep.assert_called_once_with(0.5)
+
+
+class TestSlidingRail(WaitPatchedTestCase):
+    """Sliding rail kit."""
+
+    def test_rail_enable(self):
+        """rail_enable() enables the rail kit V1 and waits."""
+        self.bot.rail_enable()
+        self.client.set_sliding_rail_status.assert_called_once_with(True, 0)
+        self.wait.assert_called_once()
+
+    def test_rail_enable_version_without_wait(self):
+        """rail_enable(version=1, wait=False) passes the version and does not wait."""
+        self.bot.rail_enable(version=1, wait=False)
+        self.client.set_sliding_rail_status.assert_called_once_with(True, 1)
+        self.wait.assert_not_called()
+
+    def test_rail_disable(self):
+        """rail_disable() disables the rail."""
+        self.bot.rail_disable()
+        self.client.set_sliding_rail_status.assert_called_once_with(False, 0)
+
+    def test_rail_enabled(self):
+        """rail_enabled() converts the status byte to bool."""
+        self.client.get_sliding_rail_status.return_value = 1
+        self.assertIs(self.bot.rail_enabled(), True)
+        self.client.get_sliding_rail_status.return_value = 0
+        self.assertIs(self.bot.rail_enabled(), False)
+
+    def test_get_rail_pose(self):
+        """get_rail_pose() returns the Client rail position."""
+        self.client.get_sliding_rail_pose.return_value = 250.0
+        self.assertEqual(self.bot.get_rail_pose(), 250.0)
+
+    def test_rail_speed(self):
+        """rail_speed() sets the PTP and jog parameters of the rail."""
+        self.bot.rail_speed(80, 40)
+        self.client.set_point_to_point_sliding_rail_params.assert_called_once_with(80, 40)
+        self.client.set_sliding_rail_jog_params.assert_called_once_with(80, 40)
+
+    def test_rail_move_to_keeps_arm_pose(self):
+        """rail_move_to() repeats the current arm pose and sets the rail position."""
+        self.client.get_pose.return_value = (200, 10, 50, 5, 0, 0, 0, 0)
+        self.bot.rail_move_to(300)
+        self.client.set_point_to_point_sliding_rail_command.assert_called_once_with(
+            MODE_PTP.MOVJ_XYZ, 200, 10, 50, 5, 300)
+        self.assertEqual(self.wait.call_count, 2)   # before reading the pose and after the move
+
+    def test_rail_move_to_without_wait(self):
+        """rail_move_to(wait=False) only waits for the queue before reading the pose."""
+        self.client.get_pose.return_value = (200, 0, 50, 0, 0, 0, 0, 0)
+        self.bot.rail_move_to(300, wait=False)
+        self.wait.assert_called_once()
+
+    def test_rail_move_relative_both_directions(self):
+        """rail_move_relative() adds the distance to the current rail position."""
+        self.client.get_pose.return_value = (200, 0, 50, 0, 0, 0, 0, 0)
+        self.client.get_sliding_rail_pose.return_value = 100.0
+        for distance, target in ((50, 150.0), (-30, 70.0)):
+            with self.subTest(distance=distance):
+                self.client.set_point_to_point_sliding_rail_command.reset_mock()
+                self.bot.rail_move_relative(distance)
+                self.client.set_point_to_point_sliding_rail_command.assert_called_once_with(
+                    MODE_PTP.MOVJ_XYZ, 200, 0, 50, 0, target)
+
+    def test_move_with_rail(self):
+        """move_with_rail() sends arm and rail target in one command and waits."""
+        self.bot.move_with_rail(200, 0, 50, 0, 400)
+        self.client.set_point_to_point_sliding_rail_command.assert_called_once_with(
+            MODE_PTP.MOVJ_XYZ, 200, 0, 50, 0, 400)
+        self.wait.assert_called_once()
+
+    def test_move_with_rail_mode_without_wait(self):
+        """move_with_rail() passes the PTP mode; wait=False does not wait."""
+        self.bot.move_with_rail(200, 0, 50, 0, 400, mode=MODE_PTP.MOVL_XYZ, wait=False)
+        self.client.set_point_to_point_sliding_rail_command.assert_called_once_with(
+            MODE_PTP.MOVL_XYZ, 200, 0, 50, 0, 400)
+        self.wait.assert_not_called()
+
+    def test_rail_jog_mapping(self):
+        """rail_jog() uses joint jog mode (1) and maps the direction to L+ (9), L- (10) or idle (0)."""
+        for direction, cmd in ((1, 9), (-1, 10), (0, 0), (5, 9), (-0.5, 10)):
+            with self.subTest(direction=direction):
+                self.client.reset_mock()
+                self.bot.rail_jog(direction)
+                self.client.set_jog_command.assert_called_once_with(1, cmd)
 
 
 class TestSensors(DobotTestCase):

@@ -3,12 +3,14 @@ Dobot API with core functionality for the Dobot Magician robot.
 Everything that needs to be sent to the robot is done through this API.
 
 robot.move_to(...)
+robot.safe_move(...)
 robot.get_pose()
 robot.home()
 
 robot.gripper(...)
 robot.suction(...)
 robot.conveyor(...)
+robot.rail_move_to(...)
 
 robot.get_ir()
 robot.get_color()
@@ -25,8 +27,8 @@ from time import sleep, time
 from serial.tools import list_ports
 
 from .client import Client
-from .exceptions import DobotConnectionError
-from .types import Pose, Position, Joints, GP1, GP2, GP4, GP5
+from .exceptions import DobotConnectionError, DobotTimeoutError
+from .types import Pose, Position, Joints, MODE_PTP, GP1, GP2, GP4, GP5
 
 
 
@@ -43,6 +45,9 @@ class Dobot:
     """
     def __init__(self, port):
         self.client = Client(port)
+        self.safe_z = 100.0     # Added. default travel height in mm for safe_move()
+        self.wait_timeout = 10.0  # Added. wait() raises after this many seconds without progress
+        self._rail_on = False   # Added. rail position is only polled while the rail is enabled
         #self.client = Client(port or find_dobot_port()) #TODO: A: Check if this option is needed?
 
         self.client.stop_queue(True)
@@ -133,15 +138,54 @@ class Dobot:
         if wait:
             self.wait()
 
+    def safe_move(self, x, y, z, r, safe_z=None, wait=True):
+        """
+        Added. Move vertically up to a safe height, horizontally to (x, y, r), then down to z.
+        safe_z defaults to self.safe_z; the travel height is never below the start or target z.
+        """
+        self.wait()                                   # current pose must be final
+        x0, y0, z0, r0 = self.client.get_pose()[:4]
+        height = max(self.safe_z if safe_z is None else safe_z, z0, z)
+        line = MODE_PTP.MOVL_XYZ                      # linear moves keep z constant
+        self.client.set_point_to_point_command(line, x0, y0, height, r0)
+        self.client.set_point_to_point_command(line, x, y, height, r)
+        self.client.set_point_to_point_command(line, x, y, z, r)
+        if wait:
+            self.wait()
+
 # ----- Waiting -----
-    def wait(self, queue_index=None):
+    def wait(self, queue_index=None, timeout=None):
         """
         Added. Block until all queued commands (incl. queue_index) are finished.
-        Queues a zero wait as marker and polls until the Dobot has reached its index.
+        Raises DobotTimeoutError if queue index and arm/rail position do not change for
+        timeout seconds (default: self.wait_timeout), e.g. after an alarm.
         """
+        timeout = self.wait_timeout if timeout is None else timeout
         marker = self.client.wait(0)          # no-op at the end of the queue
-        while self.client.get_current_queue_index() < marker:
+        last_state = None
+        deadline = time() + timeout
+        while True:
+            index = self.client.get_current_queue_index()
+            if index >= marker:
+                return
+            state = (index, self._motion_state())
+            if state != last_state:           # progress -> restart the timeout
+                last_state = state
+                deadline = time() + timeout
+            elif time() > deadline:
+                raise DobotTimeoutError(
+                    f"No progress for {timeout} s (queue index {index}, waiting for {marker}). "
+                    "Check for alarms (get_alarms(), clear_alarms()) or unreachable targets.")
             sleep(0.1)
+
+    def _motion_state(self):
+        """
+        Added. Arm pose (and rail position if enabled), rounded to 0.1, to detect motion.
+        """
+        state = tuple(round(v, 1) for v in self.client.get_pose())
+        if self._rail_on:
+            state += (round(self.client.get_sliding_rail_pose(), 1),)
+        return state
 
 # ----- Path Following -----
     def follow_path(self, path, wait=True):
@@ -258,6 +302,81 @@ class Dobot:
         self.conveyor(speed if distance >= 0 else -speed, index)
         sleep(abs(distance) / speed)
         self.conveyor_stop(index)
+
+# ----- Sliding rail -----
+    def rail_enable(self, enable=True, version=0, wait=True):
+        """
+        Added. Enable or disable the sliding rail. version: 0 = rail kit V1, 1 = rail kit V2.
+        While enabled, home() also homes the rail.
+        """
+        self.client.set_sliding_rail_status(enable, version)
+        self._rail_on = bool(enable)
+        if wait:
+            self.wait()
+
+    def rail_disable(self, wait=True):
+        """
+        Added. Disable the sliding rail.
+        """
+        self.rail_enable(False, wait=wait)
+
+    def rail_enabled(self):
+        """
+        Added. Returns True if the sliding rail is enabled.
+        """
+        return bool(self.client.get_sliding_rail_status())
+
+    def get_rail_pose(self):
+        """
+        Added. Returns the current position of the sliding rail in mm.
+        """
+        return self.client.get_sliding_rail_pose()
+
+    def rail_speed(self, velocity=100, acceleration=100):
+        """
+        Added. Set rail velocity (mm/s) and acceleration (mm/s²) for rail moves and rail jog.
+        """
+        self.client.set_point_to_point_sliding_rail_params(velocity, acceleration)
+        self.client.set_sliding_rail_jog_params(velocity, acceleration)
+
+    def rail_move_to(self, position, wait=True):
+        """
+        Added. Move the rail to the absolute position in mm; the arm keeps its pose.
+        Waits for queued commands first, so the current arm pose is final.
+        """
+        self.wait()
+        self._rail_only(position, wait)
+
+    def rail_move_relative(self, distance, wait=True):
+        """
+        Added. Move the rail by distance in mm (negative = backwards); the arm keeps its pose.
+        """
+        self.wait()
+        self._rail_only(self.get_rail_pose() + distance, wait)
+
+    def _rail_only(self, position, wait):
+        """
+        Added. Move only the rail by repeating the current arm pose in a PTP-with-rail command.
+        """
+        x, y, z, r = self.client.get_pose()[:4]
+        self.move_with_rail(x, y, z, r, position, mode=MODE_PTP.MOVJ_XYZ, wait=wait)
+
+    def move_with_rail(self, x, y, z, r, rail, mode=MODE_PTP.MOVJ_XYZ, wait=True):
+        """
+        Added. Move arm to (x, y, z, r) and rail to position rail (mm) in one PTP command.
+        """
+        self.client.set_point_to_point_sliding_rail_command(mode, x, y, z, r, rail)
+        if wait:
+            self.wait()
+
+    _RAIL_JOG = (10, 0, 9)   # direction -1, 0, +1 -> jog command L-, idle, L+
+    def rail_jog(self, direction):
+        """
+        Added. Jog the rail continuously. direction: +1 (forward), -1 (backward) or 0 to stop.
+        Uses joint jog mode (1): in Cartesian mode (0) the rail does not move and the queue blocks.
+        """
+        cmd = self._RAIL_JOG[(direction > 0) - (direction < 0) + 1]
+        self.client.set_jog_command(1, cmd)
 
 # ----- IR sensor (light barrier) -----
     def ir_enable(self, port=GP4, enable=True):

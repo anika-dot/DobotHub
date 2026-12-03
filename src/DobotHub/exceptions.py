@@ -16,3 +16,6 @@ class DobotError(Exception):
 
 class DobotConnectionError(DobotError):
     """Dobot not found or serial connection failed."""
+
+class DobotTimeoutError(DobotError):
+    """The Dobot made no progress on its command queue within the timeout (e.g. alarm, stuck command)."""

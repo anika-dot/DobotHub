@@ -4,10 +4,11 @@ DobotHub standardization of python library for usage of Dobot Magician and addit
 ## ✨ Features
 - Serial communication with the Dobot Magician based on the Communication Protocol V1.1.5
 - Automatic port detection (`find_port()`)
-- Motion: homing, absolute and relative point-to-point moves, path following, jog, speed settings
+- Motion: homing, absolute and relative point-to-point moves, safe moves (up, across at a safe height, down), path following, jog, speed settings
 - End effectors: gripper, suction cup, laser
 - Peripherals: conveyor belt (speed in mm/s, move by distance), IR sensor (light barrier), color sensor
-- Alarm handling
+- Sliding rail kit: enable/disable, read position, speed, absolute/relative moves, jog, combined arm + rail moves
+- Alarm handling; `wait()` raises `DobotTimeoutError` after 10 s without progress instead of hanging
 - Test suite with unit tests (no hardware) and hardware tests
 
 ## 🏗️ Project structure
@@ -19,7 +20,7 @@ DobotHub/
 │   ├── message.py      # packet framing and checksum
 │   ├── parser.py       # byte <-> Python conversion per message ID
 │   ├── types.py        # Position, Joints, Pose, MODE_PTP, sensor ports
-│   └── exceptions.py   # DobotError, DobotConnectionError
+│   └── exceptions.py   # DobotError, DobotConnectionError, DobotTimeoutError
 ├── tests/
 │   ├── unit/           # tests without hardware
 │   └── hardware/       # tests with a connected Dobot (--dobot)
@@ -43,6 +44,7 @@ DobotHub/
 | IR sensor (light barrier) | `GP4` |
 | Color sensor | `GP2` |
 | Conveyor belt | stepper 1 (`index=0`) |
+| Sliding rail kit | rail port on the base; enable with `rail_enable()` (`version=0` for kit V1, `1` for V2) |
 
 ## 📖 Usage
 ### 1. Install the repository
@@ -64,6 +66,54 @@ You can now use the functions and classes provided by the repository:
 
 ```python
 from DobotHub import dobot
+```
+
+### Example: safe move
+```python
+from DobotHub.dobot import Dobot
+
+bot = Dobot("COM5")
+bot.safe_move(250, 50, 20, 0)              # up to 100 mm, across, down to z = 20
+bot.safe_move(200, 0, 30, 0, safe_z=80)    # custom travel height for this move
+bot.safe_z = 120                           # change the default travel height
+```
+All three parts are linear moves (`MOVL_XYZ`). The travel height must be reachable at the start and target
+position, otherwise the Dobot raises an alarm and stops.
+
+### Waiting and timeout
+Commands with `wait=True` block until the Dobot has finished them. If neither the queue nor the arm/rail
+position changes for `bot.wait_timeout` seconds (default 10 s), `wait()` raises `DobotTimeoutError`,
+e.g. after an alarm or an unreachable target. Long moves do not time out as long as the arm or rail moves.
+```python
+from DobotHub.exceptions import DobotTimeoutError
+
+bot.wait_timeout = 20                      # change the default
+try:
+    bot.safe_move(250, 50, 20, 0)
+except DobotTimeoutError:
+    bot.clear_alarms()
+```
+
+### Example: sliding rail kit
+```python
+from DobotHub.dobot import Dobot
+
+bot = Dobot("COM5")
+bot.rail_enable()                          # version=1 for rail kit V2
+bot.rail_speed(80, 80)                     # mm/s, mm/s²
+bot.home()                                 # also homes the rail while it is enabled
+
+bot.rail_move_to(300)                      # rail to 300 mm, arm keeps its pose
+bot.rail_move_relative(-50)                # 50 mm backwards
+print(bot.get_rail_pose())                 # -> 250.0
+
+bot.move_with_rail(200, 0, 50, 0, 400)     # arm to (x, y, z, r) and rail to 400 mm together
+
+bot.rail_jog(1)                            # jog forward (-1 = backward)
+bot.rail_jog(0)                            # stop
+
+bot.rail_disable()
+bot.close()
 ```
 
 ### Without installation
@@ -127,9 +177,9 @@ pytest --dobot -m gripper      # only tests for the mounted tool / accessory
 | Folder | Content | Dobot needed |
 |---|---|---|
 | `tests/unit/` | parser, message, client (simulated serial port), Dobot API (mocked client) | no |
-| `tests/hardware/` | 01 info (read only) → 02 params → 03 motion → 04 effectors → 05 peripherals | yes |
+| `tests/hardware/` | 01 info (read only) → 02 params → 03 motion → 04 effectors → 05 peripherals → 06 sliding rail | yes |
 
-Markers: `hardware`, `motion`, `gripper`, `suction`, `laser`, `conveyor`, `ir`, `color`.
+Markers: `hardware`, `motion`, `gripper`, `suction`, `laser`, `conveyor`, `ir`, `color`, `rail`.
 Safe positions for the motion tests are defined in `tests/hardware/base.py` (`SAFE_POINT`) – adapt them to your setup.
 Known bugs are marked with `xfail(strict=True)`: once a bug is fixed, the test reports `XPASS` and the marker can be removed.
 The list of known issues is kept in [CHANGELOG.md](CHANGELOG.md).
