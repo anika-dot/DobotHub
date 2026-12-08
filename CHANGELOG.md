@@ -19,6 +19,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `client.py`: `close()`, `home()`, `wait_until_done()`, `set_conveyor_speed()` (mm/s to pulses), `get_ir_state()`.
 - `exceptions.py`: `DobotTimeoutError`, `DobotProtocolError`, `DobotAlarmError`, `DobotValueError` (also a `ValueError`); every exception has a `default_message`, some store `port`, `message_id` or `alarms`.
 - `dobot.py`: `check_alarms()` raises `DobotAlarmError` with the active alarm codes.
+- `dobot.py`: `get_alarm_codes()` returns the active alarm codes as a list (e.g. `[0x11, 0x40]`).
+- `dobot.py`: `Dobot()` without port detects it with `find_port()`.
 - `tests/unit/test_exceptions.py`: default messages, inheritance and attributes of the exceptions.
 
 ### Changed
@@ -31,9 +33,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `dobot.py`: `jog()` with an unknown axis raises `DobotValueError` instead of `KeyError`.
 - `dobot.py`: `conveyor_distance()` with speed <= 0 raises `DobotValueError` (before: `ZeroDivisionError` or belt running the wrong way).
 - `dobot.py`: `find_port()` error message explains what to check.
+- `dobot.py`: `move_to_relative()` uses `MOVJ_XYZ_INC` (joint interpolation) instead of `MOVL_INC`, so all `move_*` are joint moves and all `slide_*` straight-line moves.
+- `dobot.py`: `get_alarms()` docstring: returns an int bitmask, not a list.
+- `tests/hardware/test_hw_03_motion.py`: tests for the default mode of `move_to()`, the straight path of `slide_to()` and the mm offset of `slide_to_relative()`.
 
 ### Fixed
 - `parser.py`: ID 20 (`get_alarms()`) returns the 16 alarm bytes as one int bitmask; before, format `'<B' * 16` -> `struct.error`.
+- `dobot.py`: `move_to()` default mode was 3 (`JUMP_ANGLE`) and `slide_to()` used 4 (`MOVJ_ANGLE`), so x, y, z were taken as joint angles; now `MOVJ_XYZ` and `MOVL_XYZ` (mm).
+- `dobot.py`: `slide_to_relative()` used 6 (`MOVJ_INC`, joint increments in degrees); now `MOVL_INC` (offset in mm on a straight line).
 - `client.py`: invalid or missing response raised `AttributeError` (`'NoneType' has no attribute 'params'`); now a `DobotError`.
 - `client.py`: `send()` releases the lock if parsing fails (`with self.lock:`); before, all further calls blocked.
 - `dobot.py`: `wait()` looped forever on an idle queue (compared with `>` against the current index); now queues `wait(0)` as marker and polls until it is reached.
@@ -50,4 +57,3 @@ Found by the test suite, marked as `xfail(strict=True)` until fixed:
 - `parser.py`: ID 60 packs 4 floats, `set_end_effector_params()` passes 3.
 - `parser.py`: ID 89 expects 6 values, `set_point_to_point_sliding_rail_po_command()` passes 3.
 - `message.py`: response to a non-queued setter is parsed with the getter parser -> `DobotProtocolError` on empty response.
-- `dobot.py`: default mode of `move_to()` (3 = `JUMP_ANGLE`) and `slide_to()` (4 = `MOVJ_ANGLE`) interpret x, y, z as joint angles (to check).

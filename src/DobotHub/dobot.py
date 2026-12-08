@@ -26,12 +26,15 @@ from serial.tools import list_ports
 
 from .client import Client
 from .exceptions import DobotAlarmError, DobotConnectionError, DobotValueError
-from .types import Pose, Position, Joints, GP1, GP2, GP4, GP5
+from .types import Pose, Position, Joints, MODE_PTP, GP1, GP2, GP4, GP5
 
 
 
-def find_port(): # TODO: A: Check if this is needed?
-    """Return the first serial port that looks like a Dobot (USB VID 4292/6790)."""
+def find_port():
+    """
+    Return the first serial port that looks like a Dobot (USB VID 4292/6790).
+    Raises DobotConnectionError if no Dobot is found.
+    """
     for p in list_ports.comports():
         if p.vid in (4292, 6790):
             return p.device
@@ -43,9 +46,9 @@ class Dobot:
     """
     Dobot API with core functionality for the Dobot Magician robot.
     """
-    def __init__(self, port):
-        self.client = Client(port)
-        #self.client = Client(port or find_dobot_port()) #TODO: A: Check if this option is needed?
+    def __init__(self, port=None):
+        # Connect to the Dobot on the given port; without a port, find_port() detects it.
+        self.client = Client(port or find_port())
 
         self.client.stop_queue(True)
         self.client.clear_queue()
@@ -99,39 +102,38 @@ class Dobot:
         self.client.set_homing_parameters(x, y, z, r)
     
 # ----- Movement -----
-    def move_to(self, x, y, z, r, mode=3, wait=True):
+    # move_* = joint interpolation (fast, curved path), slide_* = linear (straight line).
+    # x, y, z in mm, r = end effector rotation in degrees.
+    def move_to(self, x, y, z, r, mode=MODE_PTP.MOVJ_XYZ, wait=True):
         """
-        Move to the absolute coordinate, one axis at a time.
-        TO CHECK (see interface in notebook)
+        Move to the absolute position (x, y, z, r) with joint interpolation (fast, curved path).
+        mode: any MODE_PTP value for special cases.
         """
         self.client.set_point_to_point_command(mode, x, y, z, r)
         if wait:
             self.wait()
 
     def slide_to(self, x, y, z, r, wait=True):
-        """ 
-        Slide to the absolute coordinate, shortest possible path.
-        TO CHECK (see interface in notebook)
         """
-        self.client.set_point_to_point_command(4, x, y, z, r)
+        Move to the absolute position (x, y, z, r) on a straight line.
+        """
+        self.client.set_point_to_point_command(MODE_PTP.MOVL_XYZ, x, y, z, r)
         if wait:
             self.wait()
 
     def move_to_relative(self, x, y, z, r, wait=True):
         """
-        Move to the relative coordinate, one axis at a time.
-        TO CHECK (see interface in notebook)
+        Move by the offset (x, y, z, r) from the current position with joint interpolation.
         """
-        self.client.set_point_to_point_command(7, x, y, z, r)
+        self.client.set_point_to_point_command(MODE_PTP.MOVJ_XYZ_INC, x, y, z, r)
         if wait:
             self.wait()
 
     def slide_to_relative(self, x, y, z, r, wait=True):
         """
-        Slide to the relative coordinate, one axis at a time.
-        TO CHECK (see interface in notebook)
+        Move by the offset (x, y, z, r) from the current position on a straight line.
         """
-        self.client.set_point_to_point_command(6, x, y, z, r)
+        self.client.set_point_to_point_command(MODE_PTP.MOVL_INC, x, y, z, r)
         if wait:
             self.wait()
 
@@ -184,20 +186,26 @@ class Dobot:
 # ----- Alarms -----
     def get_alarms(self):
         """
-        Returns a list of active alarms as a bitmask.
+        Returns the active alarms as an int bitmask (bit n set = alarm code n active).
         """
-        return self.client.get_alarms_state()      # later: decode the bits into an Alarm enum
+        return self.client.get_alarms_state()
+
+    def get_alarm_codes(self):
+        """
+        Returns the active alarm codes as a list, e.g. [0x11, 0x40]; empty if no alarm.
+        """
+        alarms = self.get_alarms()
+        return [bit for bit in range(alarms.bit_length()) if alarms >> bit & 1]
 
     def check_alarms(self):
         """
         Raise DobotAlarmError if the Dobot has active alarms.
         """
-        alarms = self.get_alarms()
-        if alarms:
-            codes = ", ".join(hex(bit) for bit in range(alarms.bit_length()) if alarms >> bit & 1)
+        codes = self.get_alarm_codes()
+        if codes:
             raise DobotAlarmError(
-                f"The Dobot is in an alarm state (alarm codes: {codes}). "
-                "Reset them with clear_alarms().", alarms=alarms)
+                f"The Dobot is in an alarm state (alarm codes: {', '.join(hex(c) for c in codes)}). "
+                "Reset them with clear_alarms().", alarms=sum(1 << c for c in codes))
 
     def clear_alarms(self):
         """

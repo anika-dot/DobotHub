@@ -4,10 +4,10 @@ DobotHub standardization of python library for usage of Dobot Magician and addit
 ## ✨ Features
 - Serial communication with the Dobot Magician based on the Communication Protocol V1.1.5
 - Automatic port detection (`find_port()`)
-- Motion: homing, absolute and relative point-to-point moves, path following, jog, speed settings
+- Motion: homing, absolute and relative point-to-point moves (joint or straight-line), path following, jog, speed settings
 - End effectors: gripper, suction cup, laser
 - Peripherals: conveyor belt (speed in mm/s, move by distance), IR sensor (light barrier), color sensor
-- Alarm handling (`get_alarms()`, `clear_alarms()`, `check_alarms()`)
+- Alarm handling (`get_alarms()`, `get_alarm_codes()`, `clear_alarms()`, `check_alarms()`)
 - Error handling: every error is a `DobotError` with a clear message (connection, timeout, invalid response, alarm, invalid argument)
 - Test suite with unit tests (no hardware) and hardware tests
 
@@ -36,7 +36,8 @@ DobotHub/
 - Optional for development: `pytest`, `ruff` (`pip install -e ".[dev]"`)
 
 ### 🔌 Hardware setup
-- Connect the Dobot via USB. The port is detected automatically, or pass it explicitly, e.g. `Dobot("COM5")`.
+- Connect the Dobot via USB. `Dobot()` detects the port automatically (`find_port()`, by USB vendor ID);
+  pass it explicitly if several devices are connected or detection fails, e.g. `Dobot("COM5")`.
 - Default sensor ports used by the API (`types.py`):
 
 | Accessory | Port / index |
@@ -67,6 +68,21 @@ You can now use the functions and classes provided by the repository:
 from DobotHub import dobot
 ```
 
+### Moving the arm
+All move functions take Cartesian coordinates: `x, y, z` in mm, `r` (end effector rotation) in degrees.
+`move_*` uses joint interpolation (fast, slightly curved path), `slide_*` moves on a straight line.
+
+```python
+from DobotHub.dobot import Dobot
+
+bot = Dobot()                          # port detected automatically
+bot.move_to(250, 0, 50, 0)             # absolute, joint interpolation
+bot.slide_to(250, 0, 20, 0)            # absolute, straight line (e.g. lowering onto an object)
+bot.move_to_relative(0, 0, 30, 0)      # 30 mm up from the current position
+bot.slide_to_relative(20, 0, 0, 0)     # 20 mm in x on a straight line
+```
+`move_to(..., mode=MODE_PTP.<mode>)` accepts any other PTP mode from `DobotHub.types`, e.g. `JUMP_XYZ`.
+
 ### Error handling
 All errors raised by DobotHub are subclasses of `DobotError` (`DobotHub.exceptions`):
 
@@ -75,7 +91,7 @@ All errors raised by DobotHub are subclasses of `DobotError` (`DobotHub.exceptio
 | `DobotConnectionError` | no Dobot found, port cannot be opened, connection closed or lost | `port` |
 | `DobotTimeoutError` | the Dobot does not respond within 2 s or the response is incomplete | |
 | `DobotProtocolError` | invalid response (wrong header, checksum, length or message ID) | `message_id` |
-| `DobotAlarmError` | `check_alarms()` finds active alarms | `alarms` (bitmask) |
+| `DobotAlarmError` | `check_alarms()` finds active alarms (codes also via `get_alarm_codes()`) | `alarms` (bitmask) |
 | `DobotValueError` | invalid argument, e.g. unknown jog axis (also a `ValueError`) | |
 
 ```python

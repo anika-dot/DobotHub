@@ -17,7 +17,7 @@ import unittest
 import pytest
 
 from DobotHub.types import MODE_PTP
-from tests.hardware.base import ANGLE_TOLERANCE, SAFE_POINT, SAFE_POINT_2, HardwareTestCase
+from tests.hardware.base import POSITION_TOLERANCE, SAFE_POINT, SAFE_POINT_2, HardwareTestCase
 
 pytestmark = pytest.mark.motion
 
@@ -74,24 +74,57 @@ class TestMoveTo(MotionTestCase):
         self.bot.wait()
         self.assertPositionAlmostEqual(self.position(), SAFE_POINT_2)
 
+    def test_move_to_default_mode(self):
+        """move_to() without mode interprets x, y, z as mm (MOVJ_XYZ) and reaches the point."""
+        self.bot.move_to(*SAFE_POINT_2)
+        self.assertPositionAlmostEqual(self.position(), SAFE_POINT_2)
+
+    def test_slide_to_on_straight_line(self):
+        """slide_to() reaches the target and stays on the straight line from start to target."""
+        start = self.position()
+        self.bot.slide_to(*SAFE_POINT_2, wait=False)
+        samples = self.sample_until(SAFE_POINT_2)
+        self.assertPositionAlmostEqual(self.position(), SAFE_POINT_2)
+        for p in samples:
+            self.assertLess(distance_to_line(p[:3], start[:3], SAFE_POINT_2[:3]), POSITION_TOLERANCE,
+                            f"({p.x:.1f}, {p.y:.1f}, {p.z:.1f}) is off the straight line")
+
+    def sample_until(self, target, timeout=10.0):
+        """Records positions every 50 ms until target is reached, then waits for the queue."""
+        samples = []
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            p = self.position()
+            samples.append(p)
+            if all(abs(a - e) < POSITION_TOLERANCE for a, e in zip(p[:3], target[:3])):
+                break
+            time.sleep(0.05)
+        self.bot.wait()
+        return samples
+
+
+def distance_to_line(p, a, b):
+    """Distance in mm of point p from the line through a and b (3D)."""
+    ab = [bi - ai for ai, bi in zip(a, b)]
+    ap = [pi - ai for ai, pi in zip(a, p)]
+    cross = (ab[1] * ap[2] - ab[2] * ap[1], ab[2] * ap[0] - ab[0] * ap[2], ab[0] * ap[1] - ab[1] * ap[0])
+    return sum(c * c for c in cross) ** 0.5 / sum(c * c for c in ab) ** 0.5
+
 
 class TestRelativeMotion(MotionTestCase):
-    """Relative point-to-point motion."""
+    """Relative point-to-point motion: offsets in mm from the current position."""
 
     def test_move_to_relative(self):
-        """move_to_relative() moves by the given Cartesian offset."""
+        """move_to_relative() moves by the given Cartesian offset (MOVJ_XYZ_INC)."""
         start = self.position()
         self.bot.move_to_relative(0, 0, 10, 0)
-        end = self.position()
-        self.assertPositionAlmostEqual(end, (start.x, start.y, start.z + 10, start.r))
+        self.assertPositionAlmostEqual(self.position(), (start.x, start.y, start.z + 10, start.r))
 
-    def test_slide_to_relative_moves_joint(self):
-        """slide_to_relative() moves joint 1 by the given angle."""
-        # MOVJ_INC: values are joint increments (degrees), not mm
-        start = self.bot.get_pose_named().joints
-        self.bot.slide_to_relative(5, 0, 0, 0)
-        end = self.bot.get_pose_named().joints
-        self.assertAlmostEqual(end.j1, start.j1 + 5, delta=ANGLE_TOLERANCE)
+    def test_slide_to_relative(self):
+        """slide_to_relative() moves by the given Cartesian offset in mm (MOVL_INC), not in degrees."""
+        start = self.position()
+        self.bot.slide_to_relative(10, 0, 0, 0)
+        self.assertPositionAlmostEqual(self.position(), (start.x + 10, start.y, start.z, start.r))
 
 
 class TestPath(MotionTestCase):

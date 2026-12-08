@@ -52,6 +52,29 @@ class TestInit(unittest.TestCase):
         Dobot("COM7")
         client_cls.assert_called_once_with("COM7")
 
+    @patch("DobotHub.dobot.find_port", return_value="COM9")
+    @patch("DobotHub.dobot.Client")
+    def test_without_port_uses_find_port(self, client_cls, find):
+        """Without a port, the port detected by find_port() is used."""
+        Dobot()
+        find.assert_called_once_with()
+        client_cls.assert_called_once_with("COM9")
+
+    @patch("DobotHub.dobot.find_port")
+    @patch("DobotHub.dobot.Client")
+    def test_with_port_skips_find_port(self, client_cls, find):
+        """With a port, find_port() is not called."""
+        Dobot("COM7")
+        find.assert_not_called()
+
+    @patch("DobotHub.dobot.list_ports.comports", return_value=[])
+    @patch("DobotHub.dobot.Client")
+    def test_without_port_and_no_dobot_raises(self, client_cls, _):
+        """Without a port and without a connected Dobot, DobotConnectionError is raised."""
+        with self.assertRaises(DobotConnectionError):
+            Dobot()
+        client_cls.assert_not_called()
+
     @patch("DobotHub.dobot.Client")
     def test_resets_and_starts_queue_first(self, client_cls):
         """The queue is stopped, cleared and started before anything else."""
@@ -178,15 +201,27 @@ class TestMotion(WaitPatchedTestCase):
         self.bot.move_to(200, 0, 50, 0, wait=False)
         self.wait.assert_not_called()
 
-    def test_move_to_relative_uses_cartesian_increment(self):
-        """move_to_relative() uses mode MOVL_INC."""
-        self.bot.move_to_relative(0, 0, 10, 0)
-        self.client.set_point_to_point_command.assert_called_once_with(MODE_PTP.MOVL_INC, 0, 0, 10, 0)
+    def test_cartesian_modes(self):
+        """move_* use joint interpolation, slide_* linear moves; all take x, y, z in mm."""
+        cases = [
+            ("move_to", MODE_PTP.MOVJ_XYZ),               # default, before: 3 = JUMP_ANGLE
+            ("slide_to", MODE_PTP.MOVL_XYZ),              # before: 4 = MOVJ_ANGLE
+            ("move_to_relative", MODE_PTP.MOVJ_XYZ_INC),  # before: 7 = MOVL_INC
+            ("slide_to_relative", MODE_PTP.MOVL_INC),     # before: 6 = MOVJ_INC (joint degrees)
+        ]
+        for name, mode in cases:
+            with self.subTest(method=name):
+                self.client.reset_mock()
+                self.wait.reset_mock()
+                getattr(self.bot, name)(200, 10, 50, 5)
+                self.client.set_point_to_point_command.assert_called_once_with(mode, 200, 10, 50, 5)
+                self.wait.assert_called_once()
 
-    def test_slide_to_relative(self):
-        """slide_to_relative() uses mode MOVJ_INC."""
+    def test_relative_without_wait(self):
+        """move_to_relative() and slide_to_relative() with wait=False do not wait."""
+        self.bot.move_to_relative(0, 0, 10, 0, wait=False)
         self.bot.slide_to_relative(5, 0, 0, 0, wait=False)
-        self.client.set_point_to_point_command.assert_called_once_with(MODE_PTP.MOVJ_INC, 5, 0, 0, 0)
+        self.wait.assert_not_called()
 
     def test_speed(self):
         """speed() sets the PTP common and coordinate parameters."""
@@ -243,6 +278,14 @@ class TestAlarms(DobotTestCase):
         """clear_alarms() calls clear_alarms_state()."""
         self.bot.clear_alarms()
         self.client.clear_alarms_state.assert_called_once_with()
+
+    def test_get_alarm_codes(self):
+        """get_alarm_codes() returns the set bits of the bitmask as a sorted list."""
+        cases = {0: [], 1: [0], (1 << 0x11) | (1 << 0x40): [0x11, 0x40], 1 << 127: [127]}
+        for bitmask, codes in cases.items():
+            with self.subTest(bitmask=hex(bitmask)):
+                self.client.get_alarms_state.return_value = bitmask
+                self.assertEqual(self.bot.get_alarm_codes(), codes)
 
     def test_check_alarms_without_alarm(self):
         """check_alarms() does nothing if no alarm is active."""
