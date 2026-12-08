@@ -34,7 +34,8 @@ parsers = {
     11: [None, None, None, lambda x: list(struct.pack('<Bff', *x))],
     13: [lambda x: struct.unpack('<f', bytearray(x))[0], None, None, None],
     # Alarm
-    20: [lambda x: struct.unpack('<B' * 16, bytearray(x))[0], None, None, None],
+    # 20: 16 bytes = 128 alarm bits, as one int bitmask (bit n = alarm code n); was '<B' * 16 -> struct.error
+    20: [lambda x: int.from_bytes(bytes(x), 'little'), None, None, None],
     21: [None, None, None, None],
     # Homing function
     30: [lambda x: struct.unpack('<' + 'f' * 4, bytearray(x)), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<' + 'f' * 4, *x))],

@@ -30,6 +30,7 @@ GETTER_CASES = {
     5: (list(struct.pack("<LLL", 1, 2, 3)), (1, 2, 3)),
     10: (floats(*F8), F8),
     13: (floats(100.5), 100.5),
+    20: ([0, 0, 0x02] + [0] * 13, 1 << 17),          # 16 bytes -> int bitmask, bit 17 = alarm 0x11
     30: (floats(*F8[:4]), F8[:4]),
     32: (list(struct.pack("<Bf", 1, 0.5)), (1, 0.5)),
     40: ([1], 1),
@@ -64,7 +65,6 @@ GETTER_CASES = {
 
 # Getters with format '<B' * n -> '<B<B...' -> struct.error
 BROKEN_GETTERS = {
-    20: ([0] * 16, "alarm bitmask"),
     130: ([1, 2], (1, 2)),
     131: ([1, 1], (1, 1)),
     133: ([1, 0], (1, 0)),
@@ -178,10 +178,6 @@ class TestGetterParsers(unittest.TestCase):
 @pytest.mark.xfail(strict=True, raises=struct.error, reason="Bug in parser.py: format '<B' * n instead of '<' + 'B' * n")
 class TestBrokenByteGetters(unittest.TestCase):
     """Getters affected by the '<B' * n format bug."""
-
-    def test_alarm_state(self):
-        """ID 20: alarm state can be parsed."""
-        parsers[20][0](BROKEN_GETTERS[20][0])
 
     def test_io_multiplexing(self):
         """ID 130: IO multiplexing can be parsed."""

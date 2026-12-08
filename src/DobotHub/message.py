@@ -3,6 +3,9 @@ Dobot Protocol Package.
 Build messages to send to the Dobot and parse messages received from the Dobot.
 """
 
+import struct
+
+from .exceptions import DobotProtocolError, DobotTimeoutError
 from .parser import parsers
 
 
@@ -49,6 +52,7 @@ class Message:
     def parse(message):
         """
         Parse a message received from the Dobot.
+        Raises DobotProtocolError on a wrong checksum or params that cannot be parsed.
         """
         bytes = list(message)
 
@@ -61,24 +65,34 @@ class Message:
         params = bytes[5:-1]
         checksum = bytes[-1]
 
-        verified = Message.verify_checksum([id] + [control] + params, checksum)
-
-        if verified:
+        if not Message.verify_checksum([id] + [control] + params, checksum):
+            raise DobotProtocolError(
+                f"Invalid response from the Dobot: wrong checksum (message ID {id}).", message_id=id)
+        try:
             return Message(header, length, id, rw, is_queued, params)
-        else:
-            return None
+        except (struct.error, IndexError, KeyError) as e:   # KeyError: unknown message ID
+            raise DobotProtocolError(
+                f"Invalid response from the Dobot: cannot parse params of message ID {id} "
+                f"({len(params)} bytes: {e}).", message_id=id) from e
 
     @staticmethod
     def read(serial):
         """
         Read a message from the serial port.
+        Raises DobotTimeoutError if no or an incomplete response arrives,
+        DobotProtocolError if the header is wrong.
         """
         header = serial.read(2)
+        if not header:
+            raise DobotTimeoutError("The Dobot did not respond. Check that it is switched on and connected.")
         if header != b'\xaa\xaa':
-            return None
+            raise DobotProtocolError(f"Invalid response from the Dobot: wrong header {header!r}.")
         length = int.from_bytes(serial.read(1), 'little')
         payload = serial.read(length)
         checksum = serial.read(1)
+        if len(payload) < length or not checksum:
+            raise DobotTimeoutError(
+                f"Incomplete response from the Dobot ({len(payload)} of {length} bytes received).")
 
         return Message.parse(header + bytes([length]) + payload + checksum)
 

@@ -25,7 +25,7 @@ from time import sleep, time
 from serial.tools import list_ports
 
 from .client import Client
-from .exceptions import DobotConnectionError
+from .exceptions import DobotAlarmError, DobotConnectionError, DobotValueError
 from .types import Pose, Position, Joints, GP1, GP2, GP4, GP5
 
 
@@ -35,7 +35,9 @@ def find_port(): # TODO: A: Check if this is needed?
     for p in list_ports.comports():
         if p.vid in (4292, 6790):
             return p.device
-    raise DobotConnectionError("No Dobot found")   # from exceptions.py #TODO: A: Create exception file
+    raise DobotConnectionError(
+        "No Dobot found. Check the USB cable and that the Dobot is switched on, "
+        "or pass the port explicitly, e.g. Dobot('COM5').")
 
 class Dobot:
     """
@@ -136,7 +138,7 @@ class Dobot:
 # ----- Waiting -----
     def wait(self, queue_index=None):
         """
-        Added. Block until all queued commands (incl. queue_index) are finished.
+        Block until all queued commands (incl. queue_index) are finished.
         Queues a zero wait as marker and polls until the Dobot has reached its index.
         """
         marker = self.client.wait(0)          # no-op at the end of the queue
@@ -170,7 +172,6 @@ class Dobot:
         if wait:
             self.wait(queue_index)
 
-#### Added.
 # ----- Speed -----
     def speed(self, velocity=100, acceleration=100):
         """
@@ -186,7 +187,18 @@ class Dobot:
         Returns a list of active alarms as a bitmask.
         """
         return self.client.get_alarms_state()      # later: decode the bits into an Alarm enum
-    
+
+    def check_alarms(self):
+        """
+        Raise DobotAlarmError if the Dobot has active alarms.
+        """
+        alarms = self.get_alarms()
+        if alarms:
+            codes = ", ".join(hex(bit) for bit in range(alarms.bit_length()) if alarms >> bit & 1)
+            raise DobotAlarmError(
+                f"The Dobot is in an alarm state (alarm codes: {codes}). "
+                "Reset them with clear_alarms().", alarms=alarms)
+
     def clear_alarms(self):
         """
         Clear all active alarms.
@@ -254,7 +266,11 @@ class Dobot:
     def conveyor_distance(self, distance, speed=50, index=0):
         """
         Move the belt by a distance in mm. Blocks until done (host-side timing).
+        Raises DobotValueError if speed is not positive (before: ZeroDivisionError).
         """
+        if speed <= 0:
+            raise DobotValueError(
+                f"Invalid conveyor speed {speed}: must be > 0 mm/s (use a negative distance to reverse).")
         self.conveyor(speed if distance >= 0 else -speed, index)
         sleep(abs(distance) / speed)
         self.conveyor_stop(index)
@@ -301,7 +317,10 @@ class Dobot:
         """
         Perform a jog movement along the specified axis.
         direction: +1, -1, or 0 to stop.
+        Raises DobotValueError for an unknown axis (before: KeyError).
         """
+        if axis not in self._JOG:
+            raise DobotValueError(f"Unknown jog axis {axis!r}: use 'x', 'y', 'z' or 'r'.")
         pos, neg = self._JOG[axis]
         cmd = pos if direction > 0 else neg if direction < 0 else 0
         self.client.set_jog_command(0, cmd)

@@ -17,34 +17,52 @@ from time import sleep
 import serial
 import threading # needed for the client to handle multiple incoming messages
 
+from .exceptions import DobotConnectionError, DobotProtocolError
 from .message import Message
+
+READ_TIMEOUT = 2.0   # Seconds to wait for a response, then DobotTimeoutError
 
 
 class Client:
     def __init__(self, port):
         threading.Thread.__init__(self)
         self.lock = threading.Lock()
+        self.port = port
 
-        self.serial = serial.Serial(
-            port=port,
-            baudrate=115200,
-            parity=serial.PARITY_NONE,
-            stopbits=serial.STOPBITS_ONE,
-            bytesize=serial.EIGHTBITS
-        )
+        # Read timeout (before: read blocked forever) and DobotConnectionError
+        try:
+            self.serial = serial.Serial(
+                port=port,
+                baudrate=115200,
+                parity=serial.PARITY_NONE,
+                stopbits=serial.STOPBITS_ONE,
+                bytesize=serial.EIGHTBITS,
+                timeout=READ_TIMEOUT
+            )
+        except serial.SerialException as e:
+            raise DobotConnectionError(
+                f"Cannot open port {port}. Check the port and that no other program "
+                f"(e.g. DobotStudio) is using it.", port=port) from e
 
     def send(self, message):
-        # Changed 
-        #self.lock.acquire()
-        #self.serial.write(message.package())
-        #self.serial.flush()
-        #response = Message.read(self.serial)
-        #self.lock.release()
-        #return response.params
+        """
+        ded. Send a message and return the parsed response params.
+        Raises DobotConnectionError, DobotTimeoutError or DobotProtocolError.
+        """
+        if not self.serial.is_open:
+            raise DobotConnectionError(f"Connection to {self.port} is closed.", port=self.port)
         with self.lock:
-            self.serial.write(message.package())
-            self.serial.flush()
-            response = Message.read(self.serial)
+            try:
+                self.serial.write(message.package())
+                self.serial.flush()
+                response = Message.read(self.serial)
+            except serial.SerialException as e:
+                raise DobotConnectionError(
+                    f"Connection to {self.port} lost. Check the USB cable.", port=self.port) from e
+        if response.id != message.id:
+            raise DobotProtocolError(
+                f"Invalid response from the Dobot: message ID {response.id}, expected {message.id}.",
+                message_id=response.id)
         return response.params
 
     def connected(self):
@@ -52,7 +70,7 @@ class Client:
 
     def close(self):
         """
-        Added. Close the serial connection to the Dobot.
+        Close the serial connection to the Dobot.
         """
         if self.serial.is_open:
             self.serial.close()
@@ -124,7 +142,8 @@ class Client:
 
     def home(self):
         """
-        Added. Home Dobot to it's zero-point positions."""
+        Home Dobot to it's zero-point positions.
+        """
         request = Message([0xAA, 0xAA], 2, 31, True, True, [0x00], direction='out')
         return self.send(request)
 
@@ -332,7 +351,7 @@ class Client:
 
     def wait_until_done(self, target_index=None):
         """
-        Added. Waits until the Dobot has processed all commands up to the specified index.
+        Waits until the Dobot has processed all commands up to the specified index.
         If no index is specified, it waits for the end of the current queue.
         """
         sleep(0.1)
@@ -383,7 +402,7 @@ class Client:
 
     def set_conveyor_speed(self, speed, index=0, enable=True, queue=True):
         """
-        Added. Run the conveyor belt at the given speed in mm/s (negative = reverse).
+        Run the conveyor belt at the given speed in mm/s (negative = reverse).
         Conversion from mm/s to motor pulses/s as in the official Dobot demo.
         """
         steps_per_circle = 360.0 / 1.8 * 10.0 * 16.0
@@ -399,14 +418,14 @@ class Client:
         request = Message([0xAA, 0xAA], 2, 137, True, queue, [enable, port, version], direction='out')
         return self.send(request)
 
-    def get_ir_switch(self, port): # Added. Changed from "index" to "port" 
+    def get_ir_switch(self, port): # Changed from "index" to "port" 
         request = Message([0xAA, 0xAA], 2, 138, False, False, [], direction='out')
-        request.raw_params = [port]  # Added. getters have no out-parser, so set the payload directly
+        request.raw_params = [port]  # Getters have no out-parser, so set the payload directly
         return self.send(request)
 
     def get_ir_state(self, port):
         """
-        Added. Returns True if the IR sensor (light barrier) on the given port detects an object.
+        Returns True if the IR sensor (light barrier) on the given port detects an object.
         The sensor must be enabled first with set_ir_switch().
         """
         result = self.get_ir_switch(port)

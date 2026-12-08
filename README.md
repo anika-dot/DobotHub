@@ -7,7 +7,8 @@ DobotHub standardization of python library for usage of Dobot Magician and addit
 - Motion: homing, absolute and relative point-to-point moves, path following, jog, speed settings
 - End effectors: gripper, suction cup, laser
 - Peripherals: conveyor belt (speed in mm/s, move by distance), IR sensor (light barrier), color sensor
-- Alarm handling
+- Alarm handling (`get_alarms()`, `clear_alarms()`, `check_alarms()`)
+- Error handling: every error is a `DobotError` with a clear message (connection, timeout, invalid response, alarm, invalid argument)
 - Test suite with unit tests (no hardware) and hardware tests
 
 ## 🏗️ Project structure
@@ -19,7 +20,7 @@ DobotHub/
 │   ├── message.py      # packet framing and checksum
 │   ├── parser.py       # byte <-> Python conversion per message ID
 │   ├── types.py        # Position, Joints, Pose, MODE_PTP, sensor ports
-│   └── exceptions.py   # DobotError, DobotConnectionError
+│   └── exceptions.py   # DobotError and its subclasses (connection, timeout, protocol, alarm, value)
 ├── tests/
 │   ├── unit/           # tests without hardware
 │   └── hardware/       # tests with a connected Dobot (--dobot)
@@ -64,6 +65,34 @@ You can now use the functions and classes provided by the repository:
 
 ```python
 from DobotHub import dobot
+```
+
+### Error handling
+All errors raised by DobotHub are subclasses of `DobotError` (`DobotHub.exceptions`):
+
+| Exception | Raised when | Extra attribute |
+|---|---|---|
+| `DobotConnectionError` | no Dobot found, port cannot be opened, connection closed or lost | `port` |
+| `DobotTimeoutError` | the Dobot does not respond within 2 s or the response is incomplete | |
+| `DobotProtocolError` | invalid response (wrong header, checksum, length or message ID) | `message_id` |
+| `DobotAlarmError` | `check_alarms()` finds active alarms | `alarms` (bitmask) |
+| `DobotValueError` | invalid argument, e.g. unknown jog axis (also a `ValueError`) | |
+
+```python
+from DobotHub.dobot import Dobot
+from DobotHub.exceptions import DobotAlarmError, DobotConnectionError, DobotError
+
+try:
+    bot = Dobot("COM8")
+except DobotConnectionError as e:
+    print(e)                     # Cannot open port COM8. Check the port and ...
+    raise SystemExit
+
+try:
+    bot.check_alarms()
+except DobotAlarmError as e:
+    print(e)                     # ... (alarm codes: 0x11). Reset them with clear_alarms().
+    bot.clear_alarms()
 ```
 
 ### Without installation
@@ -126,7 +155,7 @@ pytest --dobot -m gripper      # only tests for the mounted tool / accessory
 
 | Folder | Content | Dobot needed |
 |---|---|---|
-| `tests/unit/` | parser, message, client (simulated serial port), Dobot API (mocked client) | no |
+| `tests/unit/` | parser, message, client (simulated serial port), Dobot API (mocked client), exceptions | no |
 | `tests/hardware/` | 01 info (read only) → 02 params → 03 motion → 04 effectors → 05 peripherals | yes |
 
 Markers: `hardware`, `motion`, `gripper`, `suction`, `laser`, `conveyor`, `ir`, `color`.

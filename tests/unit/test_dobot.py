@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import call, patch
 
 from DobotHub.dobot import Dobot, find_port
-from DobotHub.exceptions import DobotConnectionError, DobotError
+from DobotHub.exceptions import DobotAlarmError, DobotConnectionError, DobotError, DobotValueError
 from DobotHub.types import GP2, GP4, MODE_PTP, Joints, Pose, Position
 
 
@@ -223,9 +223,12 @@ class TestMotion(WaitPatchedTestCase):
                 self.client.set_jog_command.assert_called_once_with(0, cmd)
 
     def test_jog_invalid_axis(self):
-        """jog() with an unknown axis raises KeyError."""
-        with self.assertRaises(KeyError):
+        """jog() with an unknown axis raises DobotValueError (also a ValueError) and sends nothing."""
+        with self.assertRaises(DobotValueError) as ctx:
             self.bot.jog("a", 1)
+        self.assertIsInstance(ctx.exception, ValueError)
+        self.assertIn("'a'", str(ctx.exception))
+        self.client.set_jog_command.assert_not_called()
 
 
 class TestAlarms(DobotTestCase):
@@ -240,6 +243,19 @@ class TestAlarms(DobotTestCase):
         """clear_alarms() calls clear_alarms_state()."""
         self.bot.clear_alarms()
         self.client.clear_alarms_state.assert_called_once_with()
+
+    def test_check_alarms_without_alarm(self):
+        """check_alarms() does nothing if no alarm is active."""
+        self.client.get_alarms_state.return_value = 0
+        self.bot.check_alarms()
+
+    def test_check_alarms_raises(self):
+        """check_alarms() raises DobotAlarmError with the bitmask and the active alarm codes."""
+        self.client.get_alarms_state.return_value = (1 << 0x11) | (1 << 0x40)
+        with self.assertRaises(DobotAlarmError) as ctx:
+            self.bot.check_alarms()
+        self.assertEqual(ctx.exception.alarms, (1 << 0x11) | (1 << 0x40))
+        self.assertIn("0x11, 0x40", str(ctx.exception))
 
 
 class TestEffectors(WaitPatchedTestCase):
@@ -308,6 +324,14 @@ class TestConveyor(DobotTestCase):
         self.bot.conveyor_distance(-25, speed=50)
         self.assertEqual(self.client.set_conveyor_speed.call_args_list, [call(-50, 0), call(0, 0)])
         self.sleep.assert_called_once_with(0.5)
+
+    def test_conveyor_distance_invalid_speed(self):
+        """conveyor_distance() with speed <= 0 raises DobotValueError and does not start the belt."""
+        for speed in (0, -10):
+            with self.subTest(speed=speed):
+                with self.assertRaises(DobotValueError):
+                    self.bot.conveyor_distance(100, speed=speed)
+        self.client.set_conveyor_speed.assert_not_called()
 
 
 class TestSensors(DobotTestCase):

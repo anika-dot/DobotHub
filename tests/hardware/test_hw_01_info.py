@@ -5,11 +5,11 @@ Step 1: read-only. The arm does not move, nothing is changed.
 Run:  pytest --dobot tests/hardware/test_hw_01_info.py
 """
 
-import struct
 import unittest
 
 import pytest
 
+from DobotHub.exceptions import DobotProtocolError
 from tests.hardware.base import HardwareTestCase
 
 
@@ -76,12 +76,18 @@ class TestQueue(HardwareTestCase):
 class TestStatus(HardwareTestCase):
     """Alarm, IO and teaching status."""
 
-    @pytest.mark.xfail(strict=True, raises=struct.error, reason="Parser ID 20 format '<B' * 16")
     def test_get_alarms(self):
-        """Reading the alarm state works."""
-        self.bot.get_alarms()
+        """Reading the alarm state returns a non-negative int bitmask."""
+        alarms = self.bot.get_alarms()
+        self.assertIsInstance(alarms, int)
+        self.assertGreaterEqual(alarms, 0)
 
-    @pytest.mark.xfail(strict=True, raises=struct.error, reason="Parser ID 133 format '<B' * 2")
+    def test_check_alarms_after_clear(self):
+        """After clear_alarms(), check_alarms() raises no DobotAlarmError."""
+        self.bot.clear_alarms()
+        self.bot.check_alarms()
+
+    @pytest.mark.xfail(strict=True, raises=DobotProtocolError, reason="Parser ID 133 format '<B' * 2")
     def test_get_io_di(self):
         """Reading the digital inputs works."""
         self.client.get_io_di()
