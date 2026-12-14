@@ -73,6 +73,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `tests/test_protocol.py` (empty, replaced by `tests/unit/`).
 
 ### Known issues
+- `dobot.py`: `follow_path_relative()` did not reach the end of the path (no alarm, no error) in one hardware session, until the Dobot was switched off and on; seen after an aborted rail test without a rail, cause unknown. `follow_path()` uses the same commands and may be affected too.
+
 Found by the test suite, marked as `xfail(strict=True)` until fixed:
 - `parser.py`: ID 60 packs 4 floats, `set_end_effector_params()` passes 3.
 - `parser.py`: ID 89 expects 6 values, `set_point_to_point_sliding_rail_po_command()` passes 3.
