@@ -11,7 +11,7 @@ DobotHub standardization of python library for usage of Dobot Magician and addit
 - Alarm handling (`get_alarms()`, `get_alarm_codes()`, `clear_alarms()`, `check_alarms()`)
 - Error handling: every error is a `DobotError` with a clear message (connection, timeout, invalid response, alarm, invalid argument)
 - `wait()` raises `DobotAlarmError` on an alarm and `DobotTimeoutError` after 10 s without progress instead of hanging
-- Test suite with unit tests (no hardware) and hardware tests
+- Test suite with unit tests (no hardware) and hardware tests on the branch [`testing`](https://github.com/anika-dot/DobotHub/tree/testing)
 
 ## 🏗️ Project structure
 ```
@@ -23,9 +23,6 @@ DobotHub/
 │   ├── parser.py       # byte <-> Python conversion per message ID
 │   ├── types.py        # Position, Joints, Pose, MODE_PTP, sensor ports
 │   └── exceptions.py   # DobotError and its subclasses (connection, timeout, protocol, alarm, value)
-├── tests/
-│   ├── unit/           # tests without hardware
-│   └── hardware/       # tests with a connected Dobot (--dobot)
 ├── CHANGELOG.md        # documented changes
 └── pyproject.toml
 ```
@@ -221,7 +218,7 @@ low-level methods from `client.py`.
 Give it a short English docstring. Commands that are queued on the Dobot should offer a
 `wait=True` parameter and call `self.wait()`
 
-**4. Write tests.**
+**4. Write tests** on the branch `testing` (merge `main` into it first).
 - Unit test in `tests/unit/test_dobot.py` (mocked client, no hardware)
 - If the function talks to the robot: hardware test in `tests/hardware/` with a matching marker.
 - Run `pytest` – all tests must pass.
@@ -230,25 +227,15 @@ Give it a short English docstring. Commands that are queued on the Dobot should 
 and log the change in [CHANGELOG.md](CHANGELOG.md) under `## [Unreleased]`
 
 ## 🐛 Testing
-Tests are written as `unittest.TestCase` classes and run with pytest.
+The tests are not part of `main`. They are on the branch [`testing`](https://github.com/anika-dot/DobotHub/tree/testing), together with
+the instructions (README, section *Testing*):
 
 ```bash
-pip install -e ".[dev]"        # or: uv pip install -e ".[dev]"
+git checkout testing
+pip install -e ".[dev]"
 pytest                         # unit tests only, no Dobot needed
-pytest --dobot                 # also run hardware tests (Dobot connected)
-pytest --dobot --port COM5     # set the port (default: env DOBOT_PORT, else auto-detect)
-pytest --dobot -m "hardware and not motion"   # hardware tests without arm movement
-pytest --dobot -m gripper      # only tests for the mounted tool / accessory
 ```
 
-| Folder | Content | Dobot needed |
-|---|---|---|
-| `tests/unit/` | parser, message, client (simulated serial port), Dobot API (mocked client), exceptions | no |
-| `tests/hardware/` | 01 info (read only) → 02 params → 03 motion → 04 effectors → 05 peripherals → 06 sliding rail | yes |
-
-Markers: `hardware`, `motion`, `gripper`, `suction`, `laser`, `conveyor`, `ir`, `color`, `rail`.
-Safe positions for the motion tests are defined in `tests/hardware/base.py` (`SAFE_POINT`) – adapt them to your setup.
-Known bugs are marked with `xfail(strict=True)`: once a bug is fixed, the test reports `XPASS` and the marker can be removed.
 The list of known issues is kept in [CHANGELOG.md](CHANGELOG.md).
 
 ## 📜 License 

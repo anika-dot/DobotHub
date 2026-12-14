@@ -70,6 +70,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `tests/hardware/test_hw_03_motion.py`: jog test waits until the arm has finished decelerating instead of a fixed 0.3 s (arm kept moving ~1 mm after the stop command).
 
 ### Removed
+- `tests/`: moved to the branch `testing`, no longer part of `main`.
 - `tests/test_protocol.py` (empty, replaced by `tests/unit/`).
 
 ### Known issues
