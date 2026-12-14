@@ -205,6 +205,31 @@ In the client.py file the basic Dobot functions are defined in readable and unde
 ### dobot.py
 In these files the functions we use in the final script are defined. A function can contain several different basic functions from client.py
 
+## 🌿 Branches
+| Branch | Content |
+|---|---|
+| `main` | library without tests |
+| `testing` | `main` plus the folder `tests/` |
+| feature branches | new code, created from `main`, deleted after the merge |
+
+```bash
+git checkout main
+git pull
+git checkout -b my-feature             # 1. change code, README and CHANGELOG, commit
+
+git checkout testing
+git merge my-feature                   # 2. add tests, run pytest, commit only tests here
+
+# 3. pull request: my-feature -> main
+
+git checkout main
+git pull
+git checkout testing
+git merge main                         # 4. keep testing up to date
+```
+Fix bugs found while testing on the feature branch and merge it into `testing` again.
+Never merge `testing` into `main`, this would bring the tests back.
+
 ## 💡 How to add a new function
 New user-facing functions go into the `Dobot` class in `dobot.py`. They combine one or more
 low-level methods from `client.py`.

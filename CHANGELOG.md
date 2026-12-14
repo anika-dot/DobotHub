@@ -29,6 +29,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - README: color sensor example and hint for the wrong socket (`get_color()` always returns `(1, 0, 0)`).
 
 ### Changed
+- `CLAUDE.md` / README: workflow with tests on the branch `testing` only (new section *Branches*).
 - `client.py`: `get_ir_switch()` takes `port` instead of `index` and sends it as payload.
 - `dobot.py`: `wait()` raises `DobotTimeoutError` after `wait_timeout` (default 10 s) without progress (queue index, arm or rail position); before, it hung forever on a stuck queue (e.g. alarm). Optional `timeout` parameter.
 - `client.py` / `parser.py`: `set_sliding_rail_status()` is queued by default (`version` defaults to 0); ID 3 got a queued response parser, avoids the empty-response bug of non-queued setters.
