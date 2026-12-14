@@ -27,34 +27,37 @@ from time import sleep, time
 from serial.tools import list_ports
 
 from .client import Client
-from .exceptions import DobotConnectionError, DobotTimeoutError
+from .exceptions import DobotAlarmError, DobotConnectionError, DobotTimeoutError, DobotValueError
 from .types import Pose, Position, Joints, MODE_PTP, GP1, GP2, GP4, GP5
 
 
 
-def find_port(): # TODO: A: Check if this is needed?
-    """Return the first serial port that looks like a Dobot (USB VID 4292/6790)."""
+def find_port():
+    """
+    Return the first serial port that looks like a Dobot (USB VID 4292/6790).
+    Raises DobotConnectionError if no Dobot is found.
+    """
     for p in list_ports.comports():
         if p.vid in (4292, 6790):
             return p.device
-    raise DobotConnectionError("No Dobot found")   # from exceptions.py #TODO: A: Create exception file
+    raise DobotConnectionError(
+        "No Dobot found. Check the USB cable and that the Dobot is switched on, "
+        "or pass the port explicitly, e.g. Dobot('COM5').")
 
 class Dobot:
     """
     Dobot API with core functionality for the Dobot Magician robot.
     """
-    def __init__(self, port):
-        self.client = Client(port)
+    def __init__(self, port=None):
+        # Connect to the Dobot on the given port; without a port, find_port() detects it.
+        self.client = Client(port or find_port())
         self.safe_z = 100.0     # Added. default travel height in mm for safe_move()
         self.wait_timeout = 10.0  # Added. wait() raises after this many seconds without progress
         self.home_timeout = 120.0  # Added. same, while homing (the Dobot reports no motion then)
         self._home_index = 0    # Added. queue index of the last homing command
         self._rail_on = False   # Added. rail position is only polled while the rail is enabled
-        #self.client = Client(port or find_dobot_port()) #TODO: A: Check if this option is needed?
 
-        self.client.stop_queue(True)
-        self.client.clear_queue()
-        self.client.start_queue()
+        self.clear_alarms()     # also stops, empties and restarts the queue
 
         self.client.set_point_to_point_jump_params(10, 10)
         self.client.set_point_to_point_joint_params([100, 100, 100, 100], [100, 100, 100, 100]) # Geändert von 50 auf 100
@@ -62,8 +65,8 @@ class Dobot:
         self.client.set_point_to_point_common_params(100, 100) # Geändert von 50 auf 100
         self.client.set_point_to_point_jump2_params(5, 5, 5)
 
-        self.client.set_jog_joint_params([50, 50, 50, 50], [50, 50, 50, 50]) # in client.py marked as "does not work"
-        self.client.set_jog_coordinate_params([50, 50, 50, 50], [50, 50, 50, 50]) # in client.py marked as "does not work"
+        self.client.set_jog_joint_params([50, 50, 50, 50], [50, 50, 50, 50])
+        self.client.set_jog_coordinate_params([50, 50, 50, 50], [50, 50, 50, 50])
         self.client.set_jog_common_params(50, 50)
 
         self.client.set_continous_trajectory_params(50, 50, 50)
@@ -105,39 +108,38 @@ class Dobot:
         self.client.set_homing_parameters(x, y, z, r)
     
 # ----- Movement -----
-    def move_to(self, x, y, z, r, mode=3, wait=True):
+    # move_* = joint interpolation (fast, curved path), slide_* = linear (straight line).
+    # x, y, z in mm, r = end effector rotation in degrees.
+    def move_to(self, x, y, z, r, mode=MODE_PTP.MOVJ_XYZ, wait=True):
         """
-        Move to the absolute coordinate, one axis at a time.
-        TO CHECK (see interface in notebook)
+        Move to the absolute position (x, y, z, r) with joint interpolation (fast, curved path).
+        mode: any MODE_PTP value for special cases.
         """
         self.client.set_point_to_point_command(mode, x, y, z, r)
         if wait:
             self.wait()
 
     def slide_to(self, x, y, z, r, wait=True):
-        """ 
-        Slide to the absolute coordinate, shortest possible path.
-        TO CHECK (see interface in notebook)
         """
-        self.client.set_point_to_point_command(4, x, y, z, r)
+        Move to the absolute position (x, y, z, r) on a straight line.
+        """
+        self.client.set_point_to_point_command(MODE_PTP.MOVL_XYZ, x, y, z, r)
         if wait:
             self.wait()
 
     def move_to_relative(self, x, y, z, r, wait=True):
         """
-        Move to the relative coordinate, one axis at a time.
-        TO CHECK (see interface in notebook)
+        Move by the offset (x, y, z, r) from the current position with joint interpolation.
         """
-        self.client.set_point_to_point_command(7, x, y, z, r)
+        self.client.set_point_to_point_command(MODE_PTP.MOVJ_XYZ_INC, x, y, z, r)
         if wait:
             self.wait()
 
     def slide_to_relative(self, x, y, z, r, wait=True):
         """
-        Slide to the relative coordinate, one axis at a time.
-        TO CHECK (see interface in notebook)
+        Move by the offset (x, y, z, r) from the current position on a straight line.
         """
-        self.client.set_point_to_point_command(6, x, y, z, r)
+        self.client.set_point_to_point_command(MODE_PTP.MOVL_INC, x, y, z, r)
         if wait:
             self.wait()
 
@@ -145,13 +147,17 @@ class Dobot:
         """
         Added. Move vertically up to a safe height, horizontally to (x, y, r), then down to z.
         safe_z defaults to self.safe_z; the travel height is never below the start or target z.
+        Each part is only sent after the previous one succeeded, so the arm never lowers after an
+        alarm. Therefore wait=False only skips waiting for the last part (down).
         """
         self.wait()                                   # current pose must be final
         x0, y0, z0, r0 = self.client.get_pose()[:4]
         height = max(self.safe_z if safe_z is None else safe_z, z0, z)
         line = MODE_PTP.MOVL_XYZ                      # linear moves keep z constant
         self.client.set_point_to_point_command(line, x0, y0, height, r0)
+        self.wait()                                   # raises DobotAlarmError -> next part is not sent
         self.client.set_point_to_point_command(line, x, y, height, r)
+        self.wait()
         self.client.set_point_to_point_command(line, x, y, z, r)
         if wait:
             self.wait()
@@ -159,15 +165,20 @@ class Dobot:
 # ----- Waiting -----
     def wait(self, queue_index=None, timeout=None):
         """
-        Added. Block until all queued commands (incl. queue_index) are finished.
+        Block until all queued commands (incl. queue_index) are finished.
+        Raises DobotAlarmError as soon as an alarm is active (while homing: only at the end); the
+        queue is then stopped and emptied, and commands only run again after clear_alarms().
         Raises DobotTimeoutError if queue index and arm/rail position do not change for
-        timeout seconds, e.g. after an alarm. Default: self.wait_timeout, or self.home_timeout
+        timeout seconds. Default: self.wait_timeout, or self.home_timeout
         while homing, because the reported position does not change then.
         """
         marker = self.client.wait(0)          # no-op at the end of the queue
         last_state = None
         while True:
             index = self.client.get_current_queue_index()
+            homing = index < self._home_index
+            if not homing:
+                self._stop_on_alarm()         # also before returning: the Dobot skips a failed command
             if index >= marker:
                 return
             state = (index, self._motion_state())
@@ -175,14 +186,25 @@ class Dobot:
                 last_state = state
                 limit = timeout
                 if limit is None:
-                    homing = index < self._home_index
                     limit = self.home_timeout if homing else self.wait_timeout
                 deadline = time() + limit
             elif time() > deadline:
+                self._stop_on_alarm()         # not checked yet while homing
                 raise DobotTimeoutError(
-                    f"No progress for {limit} s (queue index {index}, waiting for {marker}). "
-                    "Check for alarms (get_alarms(), clear_alarms()) or unreachable targets.")
+                    f"No progress for {limit} s (queue index {index}, waiting for {marker}), "
+                    "no alarm active. Check that the arm is not blocked.")
             sleep(0.1)
+
+    def _stop_on_alarm(self):
+        """
+        Added. Like check_alarms(), but stops the arm and discards all queued commands before raising.
+        """
+        try:
+            self.check_alarms()
+        except DobotAlarmError:
+            self.client.stop_queue(True)
+            self.client.clear_queue()
+            raise
 
     def _motion_state(self):
         """
@@ -220,7 +242,6 @@ class Dobot:
         if wait:
             self.wait(queue_index)
 
-#### Added.
 # ----- Speed -----
     def speed(self, velocity=100, acceleration=100):
         """
@@ -233,15 +254,37 @@ class Dobot:
 # ----- Alarms -----
     def get_alarms(self):
         """
-        Returns a list of active alarms as a bitmask.
+        Returns the active alarms as an int bitmask (bit n set = alarm code n active).
         """
-        return self.client.get_alarms_state()      # later: decode the bits into an Alarm enum
-    
+        return self.client.get_alarms_state()
+
+    def get_alarm_codes(self):
+        """
+        Returns the active alarm codes as a list, e.g. [0x11, 0x40]; empty if no alarm.
+        """
+        alarms = self.get_alarms()
+        return [bit for bit in range(alarms.bit_length()) if alarms >> bit & 1]
+
+    def check_alarms(self):
+        """
+        Raise DobotAlarmError if the Dobot has active alarms.
+        """
+        codes = self.get_alarm_codes()
+        if codes:
+            raise DobotAlarmError(
+                f"The Dobot is in an alarm state (alarm codes: {', '.join(hex(c) for c in codes)}). "
+                "Reset them with clear_alarms().", alarms=sum(1 << c for c in codes))
+
     def clear_alarms(self):
         """
-        Clear all active alarms.
+        Clear all active alarms. Stops a running motion and discards all queued commands.
         """
-        self.client.clear_alarms_state()
+        # Without stopping and emptying the queue, the next motion after an alarm never finishes.
+        self.client.stop_queue(True)
+        self.client.clear_queue()
+        self.client.clear_alarms_state()   # before start_queue(): with an active alarm the queue does not start
+        self.client.start_queue()
+        self._home_index = 0               # a queued homing command was discarded
 
 # ----- Gripper -----
     def gripper_open(self, wait=True, delay=500):
@@ -304,7 +347,11 @@ class Dobot:
     def conveyor_distance(self, distance, speed=50, index=0):
         """
         Move the belt by a distance in mm. Blocks until done (host-side timing).
+        Raises DobotValueError if speed is not positive (before: ZeroDivisionError).
         """
+        if speed <= 0:
+            raise DobotValueError(
+                f"Invalid conveyor speed {speed}: must be > 0 mm/s (use a negative distance to reverse).")
         self.conveyor(speed if distance >= 0 else -speed, index)
         sleep(abs(distance) / speed)
         self.conveyor_stop(index)
@@ -414,11 +461,11 @@ class Dobot:
         Enable or disable the color sensor on the given port."""
         self.client.set_color_sensor(0, int(enable), port, 1)
 
-    def get_color(self):
+    def get_color(self, port=GP2):
         """
-        Returns (r, g, b) as detected by the color sensor.
+        Returns (r, g, b) as detected by the color sensor on the given port, e.g. (1, 0, 0) = red.
         """
-        return self.client.get_color_sensor(0)
+        return self.client.get_color_sensor(port)
 
 # ----- Jog -----
     _JOG = {'x': (1, 2), 'y': (3, 4), 'z': (5, 6), 'r': (7, 8)}
@@ -426,7 +473,10 @@ class Dobot:
         """
         Perform a jog movement along the specified axis.
         direction: +1, -1, or 0 to stop.
+        Raises DobotValueError for an unknown axis (before: KeyError).
         """
+        if axis not in self._JOG:
+            raise DobotValueError(f"Unknown jog axis {axis!r}: use 'x', 'y', 'z' or 'r'.")
         pos, neg = self._JOG[axis]
         cmd = pos if direction > 0 else neg if direction < 0 else 0
         self.client.set_jog_command(0, cmd)
@@ -445,6 +495,8 @@ class Dobot:
         """
         Stop all motion and close the connection to the Dobot.
         """
+        if self.get_alarms():
+            self.clear_alarms()     # after an alarm the queue is stopped, the commands below would not run
         self.conveyor_stop()
         self.client.set_end_effector_gripper(False, False)
         self.client.set_end_effector_suction_cup(False, False)

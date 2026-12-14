@@ -13,23 +13,53 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `CHANGELOG.md` (this file).
 - README: features, project structure, prerequisites, hardware setup and testing sections.
 - `exceptions.py`: `DobotError` and `DobotConnectionError`.
-- `exceptions.py`: `DobotTimeoutError`.
 - `types.py`: `Position`, `Joints`, `Pose`, `MODE_PTP` and sensor ports `GP1`-`GP5`.
 - `dobot.py`: `find_port()` detects the Dobot by USB VID.
 - `dobot.py`: high-level API for motion, speed, alarms, gripper, suction cup, laser, conveyor, IR sensor, color sensor, jog and `close()`.
 - `client.py`: `close()`, `home()`, `wait_until_done()`, `set_conveyor_speed()` (mm/s to pulses), `get_ir_state()`.
+- `exceptions.py`: `DobotTimeoutError`, `DobotProtocolError`, `DobotAlarmError`, `DobotValueError` (also a `ValueError`); every exception has a `default_message`, some store `port`, `message_id` or `alarms`.
+- `dobot.py`: `check_alarms()` raises `DobotAlarmError` with the active alarm codes.
+- `dobot.py`: `get_alarm_codes()` returns the active alarm codes as a list (e.g. `[0x11, 0x40]`).
+- `dobot.py`: `Dobot()` without port detects it with `find_port()`.
+- `tests/unit/test_exceptions.py`: default messages, inheritance and attributes of the exceptions.
 - `dobot.py`: sliding rail kit API: `rail_enable()`, `rail_disable()`, `rail_enabled()`, `get_rail_pose()`, `rail_speed()`, `rail_move_to()`, `rail_move_relative()`, `rail_jog()`, `move_with_rail()`.
 - `client.py`: `get_sliding_rail_status()` (ID 3 getter).
 - `dobot.py`: `safe_move()` moves up to a safe height, across and down (three linear moves); default height in `Dobot.safe_z` (100 mm). `JUMP_XYZ` only lifts relative to start/target and cannot use a fixed height.
 - `tests/hardware/test_hw_06_rail.py` and pytest marker `rail` for the sliding rail kit.
+- README: color sensor example and hint for the wrong socket (`get_color()` always returns `(1, 0, 0)`).
 
 ### Changed
 - `client.py`: `get_ir_switch()` takes `port` instead of `index` and sends it as payload.
 - `dobot.py`: `wait()` raises `DobotTimeoutError` after `wait_timeout` (default 10 s) without progress (queue index, arm or rail position); before, it hung forever on a stuck queue (e.g. alarm). Optional `timeout` parameter.
 - `client.py` / `parser.py`: `set_sliding_rail_status()` is queued by default (`version` defaults to 0); ID 3 got a queued response parser, avoids the empty-response bug of non-queued setters.
 - Code comments and docstrings translated to English.
+- `client.py`: serial port opened with a 2 s read timeout (`READ_TIMEOUT`); before, a missing response blocked forever.
+- `client.py`: opening the port, sending on a closed connection and a lost connection raise `DobotConnectionError` instead of `serial.SerialException`.
+- `client.py`: `send()` raises `DobotProtocolError` if the response has another message ID than the request.
+- `message.py`: `read()` / `parse()` raise `DobotTimeoutError` (no or incomplete response) and `DobotProtocolError` (wrong header, checksum, length or unknown ID) instead of returning `None` or raising `struct.error` / `IndexError`.
+- `dobot.py`: `jog()` with an unknown axis raises `DobotValueError` instead of `KeyError`.
+- `dobot.py`: `conveyor_distance()` with speed <= 0 raises `DobotValueError` (before: `ZeroDivisionError` or belt running the wrong way).
+- `dobot.py`: `find_port()` error message explains what to check.
+- `dobot.py`: `move_to_relative()` uses `MOVJ_XYZ_INC` (joint interpolation) instead of `MOVL_INC`, so all `move_*` are joint moves and all `slide_*` straight-line moves.
+- `dobot.py`: `get_alarms()` docstring: returns an int bitmask, not a list.
+- `tests/hardware/test_hw_03_motion.py`: tests for the default mode of `move_to()`, the straight path of `slide_to()` and the mm offset of `slide_to_relative()`.
+- `client.py` / `dobot.py` / `tests/hardware/test_hw_02_params.py`: removed the "does not work" TODOs and `xfail` markers of the jog parameter setters (IDs 70-72); set and read back verified on hardware.
+- `dobot.py`: `wait()` (and every command with `wait=True`) raises `DobotAlarmError` as soon as an alarm is active; before, only a timeout after 10 s or no error at all if the Dobot skipped the command. While homing, alarms are checked at the end.
+- `dobot.py`: on an alarm, `wait()` stops and empties the queue before raising `DobotAlarmError`; the Dobot only skips the failed command and would run the remaining ones. Commands run again after `clear_alarms()`.
+- `dobot.py`: `safe_move()` sends its three parts one by one and checks for alarms after each, so the arm never lowers after a failed horizontal move; `wait=False` only skips waiting for the last part.
+- `dobot.py`: `close()` clears an active alarm first, otherwise belt, gripper and suction cup would not be switched off.
+- `dobot.py`: `Dobot()` clears old alarms when connecting, before it starts the queue; with an active alarm the queue does not start and no command is executed (verified on hardware).
+- `dobot.py`: `clear_alarms()` also stops, empties and restarts the queue, so it stops a running motion and discards queued commands; otherwise the next motion after an alarm never finished (seen on hardware).
+- `tests/hardware/test_hw_03_motion.py`: test that an unreachable target raises `DobotAlarmError`.
 
 ### Fixed
+- `client.py`: `clear_alarms_state()` uses ID 20 with rw=1 (as pydobotplus does) instead of ID 21 from the protocol PDF; with ID 21, alarm 0x11 stayed active after `clear_alarms()` on hardware.
+- `client.py` / `dobot.py`: `get_color_sensor()` sends port and version (as pydobotplus does; the protocol PDF says empty payload) and takes `port` instead of `index`, `get_color()` got a `port` parameter.
+- `parser.py`: struct format `'<B' * n` -> `'<' + 'B' * n` for IDs 130, 131, 133, 137, 153-156 and 243; before, `get_color()`, `get_io_di()`, `get_io_do()` etc. failed with `DobotProtocolError` and the setters with `struct.error`.
+- `parser.py`: ID 20 (`get_alarms()`) returns the 16 alarm bytes as one int bitmask; before, format `'<B' * 16` -> `struct.error`.
+- `dobot.py`: `move_to()` default mode was 3 (`JUMP_ANGLE`) and `slide_to()` used 4 (`MOVJ_ANGLE`), so x, y, z were taken as joint angles; now `MOVJ_XYZ` and `MOVL_XYZ` (mm).
+- `dobot.py`: `slide_to_relative()` used 6 (`MOVJ_INC`, joint increments in degrees); now `MOVL_INC` (offset in mm on a straight line).
+- `client.py`: invalid or missing response raised `AttributeError` (`'NoneType' has no attribute 'params'`); now a `DobotError`.
 - `client.py`: `send()` releases the lock if parsing fails (`with self.lock:`); before, all further calls blocked.
 - `dobot.py`: `wait()` raised `DobotTimeoutError` during `home()` although the robot was moving (the Dobot reports no position change while homing, seen on hardware with the rail); new `home_timeout` (120 s) applies until homing is finished.
 - `dobot.py`: `wait()` looped forever on an idle queue (compared with `>` against the current index); now queues `wait(0)` as marker and polls until it is reached.
@@ -43,10 +73,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `tests/test_protocol.py` (empty, replaced by `tests/unit/`).
 
 ### Known issues
+- `dobot.py`: `follow_path_relative()` did not reach the end of the path (no alarm, no error) in one hardware session, until the Dobot was switched off and on; seen after an aborted rail test without a rail, cause unknown. `follow_path()` uses the same commands and may be affected too.
+
 Found by the test suite, marked as `xfail(strict=True)` until fixed:
-- `parser.py`: struct format `'<B' * n` instead of `'<' + 'B' * n` for IDs 20, 130, 131, 133, 137, 153-156 and 243 -> `struct.error` (e.g. `get_alarms()`, `get_io_di()`, `get_color()`).
 - `parser.py`: ID 60 packs 4 floats, `set_end_effector_params()` passes 3.
 - `parser.py`: ID 89 expects 6 values, `set_point_to_point_sliding_rail_po_command()` passes 3.
-- `client.py`: invalid or missing response raises `AttributeError` instead of a `DobotError`.
-- `message.py`: response to a non-queued setter is parsed with the getter parser -> `IndexError` on empty response.
-- `dobot.py`: default mode of `move_to()` (3 = `JUMP_ANGLE`) and `slide_to()` (4 = `MOVJ_ANGLE`) interpret x, y, z as joint angles (to check).
+- `client.py`: `set_wifi_gateway()` and `set_wifi_dns()` pass 5 values (incl. `use_dhcp`), parser IDs 155 and 156 expect 4 -> `struct.error`.
+- `message.py`: response to a non-queued setter is parsed with the getter parser -> `DobotProtocolError` on empty response.

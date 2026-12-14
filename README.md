@@ -4,11 +4,13 @@ DobotHub standardization of python library for usage of Dobot Magician and addit
 ## ✨ Features
 - Serial communication with the Dobot Magician based on the Communication Protocol V1.1.5
 - Automatic port detection (`find_port()`)
-- Motion: homing, absolute and relative point-to-point moves, safe moves (up, across at a safe height, down), path following, jog, speed settings
+- Motion: homing, absolute and relative point-to-point moves (joint or straight-line), safe moves (up, across at a safe height, down), path following, jog, speed settings
 - End effectors: gripper, suction cup, laser
 - Peripherals: conveyor belt (speed in mm/s, move by distance), IR sensor (light barrier), color sensor
 - Sliding rail kit: enable/disable, read position, speed, absolute/relative moves, jog, combined arm + rail moves
-- Alarm handling; `wait()` raises `DobotTimeoutError` after 10 s without progress instead of hanging
+- Alarm handling (`get_alarms()`, `get_alarm_codes()`, `clear_alarms()`, `check_alarms()`)
+- Error handling: every error is a `DobotError` with a clear message (connection, timeout, invalid response, alarm, invalid argument)
+- `wait()` raises `DobotAlarmError` on an alarm and `DobotTimeoutError` after 10 s without progress instead of hanging
 - Test suite with unit tests (no hardware) and hardware tests
 
 ## 🏗️ Project structure
@@ -20,7 +22,7 @@ DobotHub/
 │   ├── message.py      # packet framing and checksum
 │   ├── parser.py       # byte <-> Python conversion per message ID
 │   ├── types.py        # Position, Joints, Pose, MODE_PTP, sensor ports
-│   └── exceptions.py   # DobotError, DobotConnectionError, DobotTimeoutError
+│   └── exceptions.py   # DobotError and its subclasses (connection, timeout, protocol, alarm, value)
 ├── tests/
 │   ├── unit/           # tests without hardware
 │   └── hardware/       # tests with a connected Dobot (--dobot)
@@ -36,7 +38,8 @@ DobotHub/
 - Optional for development: `pytest`, `ruff` (`pip install -e ".[dev]"`)
 
 ### 🔌 Hardware setup
-- Connect the Dobot via USB. The port is detected automatically, or pass it explicitly, e.g. `Dobot("COM5")`.
+- Connect the Dobot via USB. `Dobot()` detects the port automatically (`find_port()`, by USB vendor ID);
+  pass it explicitly if several devices are connected or detection fails, e.g. `Dobot("COM5")`.
 - Default sensor ports used by the API (`types.py`):
 
 | Accessory | Port / index |
@@ -45,6 +48,9 @@ DobotHub/
 | Color sensor | `GP2` |
 | Conveyor belt | stepper 1 (`index=0`) |
 | Sliding rail kit | rail port on the base; enable with `rail_enable()` (`version=0` for kit V1, `1` for V2) |
+
+If `get_color()` returns `(1, 0, 0)` for every color, even without an object, check that the color sensor is plugged
+into the socket labelled GP2 on the Dobot. The sensor LED is also on in the wrong socket.
 
 ## 📖 Usage
 ### 1. Install the repository
@@ -68,6 +74,49 @@ You can now use the functions and classes provided by the repository:
 from DobotHub import dobot
 ```
 
+### Moving the arm
+All move functions take Cartesian coordinates: `x, y, z` in mm, `r` (end effector rotation) in degrees.
+`move_*` uses joint interpolation (fast, slightly curved path), `slide_*` moves on a straight line.
+
+```python
+from DobotHub.dobot import Dobot
+
+bot = Dobot()                          # port detected automatically
+bot.move_to(250, 0, 50, 0)             # absolute, joint interpolation
+bot.slide_to(250, 0, 20, 0)            # absolute, straight line (e.g. lowering onto an object)
+bot.move_to_relative(0, 0, 30, 0)      # 30 mm up from the current position
+bot.slide_to_relative(20, 0, 0, 0)     # 20 mm in x on a straight line
+```
+`move_to(..., mode=MODE_PTP.<mode>)` accepts any other PTP mode from `DobotHub.types`, e.g. `JUMP_XYZ`.
+
+### Error handling
+All errors raised by DobotHub are subclasses of `DobotError` (`DobotHub.exceptions`):
+
+| Exception | Raised when | Extra attribute |
+|---|---|---|
+| `DobotConnectionError` | no Dobot found, port cannot be opened, connection closed or lost | `port` |
+| `DobotTimeoutError` | the Dobot does not respond within 2 s, the response is incomplete, or `wait()` sees no progress | |
+| `DobotProtocolError` | invalid response (wrong header, checksum, length or message ID) | `message_id` |
+| `DobotAlarmError` | an alarm is active during a command with `wait=True`, or in `wait()` / `check_alarms()` (codes also via `get_alarm_codes()`) | `alarms` (bitmask) |
+| `DobotValueError` | invalid argument, e.g. unknown jog axis (also a `ValueError`) | |
+
+```python
+from DobotHub.dobot import Dobot
+from DobotHub.exceptions import DobotAlarmError, DobotConnectionError, DobotError
+
+try:
+    bot = Dobot("COM8")
+except DobotConnectionError as e:
+    print(e)                     # Cannot open port COM8. Check the port and ...
+    raise SystemExit
+
+try:
+    bot.move_to(500, 0, 50, 0)   # unreachable
+except DobotAlarmError as e:
+    print(e)                     # ... (alarm codes: 0x11). Reset them with clear_alarms().
+    bot.clear_alarms()
+```
+
 ### Example: safe move
 ```python
 from DobotHub.dobot import Dobot
@@ -78,21 +127,28 @@ bot.safe_move(200, 0, 30, 0, safe_z=80)    # custom travel height for this move
 bot.safe_z = 120                           # change the default travel height
 ```
 All three parts are linear moves (`MOVL_XYZ`). The travel height must be reachable at the start and target
-position, otherwise the Dobot raises an alarm and stops.
+position, otherwise `DobotAlarmError` is raised. Each part is only sent after the previous one succeeded, so the arm
+never lowers after a failed horizontal move. With `wait=False`, only the last part (down) is not waited for.
 
 ### Waiting and timeout
 Commands with `wait=True` block until the Dobot has finished them. If neither the queue nor the arm/rail
 position changes for `bot.wait_timeout` seconds (default 10 s), `wait()` raises `DobotTimeoutError`,
-e.g. after an alarm or an unreachable target. Long moves do not time out as long as the arm or rail moves.
+e.g. if the arm is blocked. On an alarm, e.g. an unreachable target, it stops the arm, discards all queued commands
+and raises `DobotAlarmError`. Until `clear_alarms()` is called, no further command is executed (not even `conveyor_stop()`).
+`Dobot()` clears old alarms when connecting. `clear_alarms()` also stops the arm and discards all queued commands,
+so send them again afterwards. Long moves do not time out as long as the arm or rail moves.
 The Dobot reports no position change while homing, so `bot.home_timeout` (default 120 s) applies there.
 ```python
-from DobotHub.exceptions import DobotTimeoutError
+from DobotHub.exceptions import DobotAlarmError, DobotTimeoutError
 
 bot.wait_timeout = 20                      # change the default
 try:
     bot.safe_move(250, 50, 20, 0)
-except DobotTimeoutError:
+except DobotAlarmError as e:
+    print(e)                               # shows the alarm codes
     bot.clear_alarms()
+except DobotTimeoutError as e:
+    print(e)
 ```
 
 ### Example: sliding rail kit
@@ -115,6 +171,16 @@ bot.rail_jog(0)                            # stop
 
 bot.rail_disable()
 bot.close()
+```
+
+### Example: color sensor
+```python
+from DobotHub.dobot import Dobot
+
+bot = Dobot()
+bot.color_enable()                         # sensor on GP2 (default)
+print(bot.get_color())                     # (r, g, b), e.g. (1, 0, 0) = red, (0, 0, 0) = no color detected
+bot.color_enable(enable=False)
 ```
 
 ### Without installation
@@ -177,7 +243,7 @@ pytest --dobot -m gripper      # only tests for the mounted tool / accessory
 
 | Folder | Content | Dobot needed |
 |---|---|---|
-| `tests/unit/` | parser, message, client (simulated serial port), Dobot API (mocked client) | no |
+| `tests/unit/` | parser, message, client (simulated serial port), Dobot API (mocked client), exceptions | no |
 | `tests/hardware/` | 01 info (read only) → 02 params → 03 motion → 04 effectors → 05 peripherals → 06 sliding rail | yes |
 
 Markers: `hardware`, `motion`, `gripper`, `suction`, `laser`, `conveyor`, `ir`, `color`, `rail`.

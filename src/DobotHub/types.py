@@ -2,7 +2,7 @@ from enum import IntEnum
 from typing import NamedTuple
 
 # Sensor ports on the Dobot Magician base
-GP1, GP2, GP4, GP5 = 0, 1, 2, 3 # TODO: A: Check if this is needed?s
+GP1, GP2, GP4, GP5 = 0, 1, 2, 3
 
 class MODE_PTP(IntEnum):
     """

@@ -35,7 +35,8 @@ parsers = {
     11: [None, None, None, lambda x: list(struct.pack('<Bff', *x))],
     13: [lambda x: struct.unpack('<f', bytearray(x))[0], None, None, None],
     # Alarm
-    20: [lambda x: struct.unpack('<B' * 16, bytearray(x))[0], None, None, None],
+    # 20: 16 bytes = 128 alarm bits, as one int bitmask (bit n = alarm code n); was '<B' * 16 -> struct.error
+    20: [lambda x: int.from_bytes(bytes(x), 'little'), None, None, None],
     21: [None, None, None, None],
     # Homing function
     30: [lambda x: struct.unpack('<' + 'f' * 4, bytearray(x)), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<' + 'f' * 4, *x))],
@@ -80,14 +81,14 @@ parsers = {
     # Triggers
     120: [None, None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<BBBH', *x))],
     # EIO
-    130: [lambda x: struct.unpack('<B' * 2, bytearray(x)), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<' + 'B' * 2, *x))],
-    131: [lambda x: struct.unpack('<B' * 2, bytearray(x)), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<' + 'B' * 2, *x))],
+    130: [lambda x: struct.unpack('<' + 'B' * 2, bytearray(x)), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<' + 'B' * 2, *x))],
+    131: [lambda x: struct.unpack('<' + 'B' * 2, bytearray(x)), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<' + 'B' * 2, *x))],
     132: [lambda x: struct.unpack('<Bff', bytearray(x)), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<Bff', *x))],
-    133: [lambda x: struct.unpack('<B' * 2, bytearray(x)), None, None, None],
+    133: [lambda x: struct.unpack('<' + 'B' * 2, bytearray(x)), None, None, None],
     134: [lambda x: struct.unpack('<BH', bytearray(x)), None, None, None],
     # 135: speed is int32 as in the official Dobot DLL (protocol PDF says float, belt did not move)
     135: [None, None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<BBi', *x))],
-    137: [lambda x: struct.unpack('<B' * 3, bytearray(x)), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<' + 'B' * 3, *x))],
+    137: [lambda x: struct.unpack('<' + 'B' * 3, bytearray(x)), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<' + 'B' * 3, *x))],
     138: [lambda x: struct.unpack('<B', bytearray(x)), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<' + 'B' * 3, *x))],
     # Calibration
     140: [lambda x: struct.unpack('<' + 'f' * 2, bytearray(x)), None, None, lambda x: list(struct.pack('<' + 'f' * 2, *x))],
@@ -95,10 +96,10 @@ parsers = {
     150: [lambda x: x[0] == 1, None, None, lambda x: list(struct.pack('<B', *x))],
     151: [lambda x: ''.join(map(chr, x)), None, None, lambda x: list(x[0].encode('ascii')) + [0x00]],
     152: [lambda x: ''.join(map(chr, x)), None, None, lambda x: list(x[0].encode('ascii')) + [0x00]],
-    153: [lambda x: struct.unpack('<B' * 5, bytearray(x)), None, None, lambda x: list(struct.pack('<B' * 5, *x))],
-    154: [lambda x: struct.unpack('<B' * 4, bytearray(x)), None, None, lambda x: list(struct.pack('<B' * 4, *x))],
-    155: [lambda x: struct.unpack('<B' * 4, bytearray(x)), None, None, lambda x: list(struct.pack('<B' * 4, *x))],
-    156: [lambda x: struct.unpack('<B' * 4, bytearray(x)), None, None, lambda x: list(struct.pack('<B' * 4, *x))],
+    153: [lambda x: struct.unpack('<' + 'B' * 5, bytearray(x)), None, None, lambda x: list(struct.pack('<' + 'B' * 5, *x))],
+    154: [lambda x: struct.unpack('<' + 'B' * 4, bytearray(x)), None, None, lambda x: list(struct.pack('<' + 'B' * 4, *x))],
+    155: [lambda x: struct.unpack('<' + 'B' * 4, bytearray(x)), None, None, lambda x: list(struct.pack('<' + 'B' * 4, *x))],
+    156: [lambda x: struct.unpack('<' + 'B' * 4, bytearray(x)), None, None, lambda x: list(struct.pack('<' + 'B' * 4, *x))],
     157: [lambda x: x[0] == 1, None, None, None],
     # Losing-step detection
     170: [None, None, None, lambda x: list(struct.pack('<f', *x))],
@@ -107,7 +108,7 @@ parsers = {
     240: [None, None, None, None],
     241: [None, None, None, None],
     242: [None, None, None, None],
-    243: [None, None, None, lambda x: list(struct.pack('<L' * 2, *x))],
+    243: [None, None, None, lambda x: list(struct.pack('<' + 'L' * 2, *x))],
     244: [None, None, None, None],
     245: [None, None, None, None],
     246: [lambda x: struct.unpack('<Q', bytearray(x))[0], None, None, None]

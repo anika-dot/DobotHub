@@ -1,4 +1,4 @@
-﻿"""
+"""
 Unit tests for parser.py.
 
 For every message ID it is checked that:
@@ -30,6 +30,7 @@ GETTER_CASES = {
     5: (list(struct.pack("<LLL", 1, 2, 3)), (1, 2, 3)),
     10: (floats(*F8), F8),
     13: (floats(100.5), 100.5),
+    20: ([0, 0, 0x02] + [0] * 13, 1 << 17),          # 16 bytes -> int bitmask, bit 17 = alarm 0x11
     30: (floats(*F8[:4]), F8[:4]),
     32: (list(struct.pack("<Bf", 1, 0.5)), (1, 0.5)),
     40: ([1], 1),
@@ -51,28 +52,23 @@ GETTER_CASES = {
     87: (floats(1.0, 2.0, 3.0), (1.0, 2.0, 3.0)),
     90: (list(struct.pack("<fffB", 1, 2, 3, 1)), (1.0, 2.0, 3.0, 1)),
     100: (floats(*F8[:4]), F8[:4]),
+    130: ([1, 2], (1, 2)),
+    131: ([1, 1], (1, 1)),
     132: (list(struct.pack("<Bff", 1, 10.0, 50.0)), (1, 10.0, 50.0)),
+    133: ([1, 0], (1, 0)),
     134: (list(struct.pack("<BH", 1, 4095)), (1, 4095)),
+    137: ([10, 20, 30], (10, 20, 30)),
     138: ([1], (1,)),
     140: (floats(0.5, -0.5), (0.5, -0.5)),
     150: ([1], True),
     151: (list(b"MyWifi"), "MyWifi"),
     152: (list(b"secret"), "secret"),
-    157: ([1], True),
-    246: (uint64(987654321), 987654321),
-}
-
-# Getters with format '<B' * n -> '<B<B...' -> struct.error
-BROKEN_GETTERS = {
-    20: ([0] * 16, "alarm bitmask"),
-    130: ([1, 2], (1, 2)),
-    131: ([1, 1], (1, 1)),
-    133: ([1, 0], (1, 0)),
-    137: ([10, 20, 30], (10, 20, 30)),
     153: ([1, 192, 168, 1, 1], (1, 192, 168, 1, 1)),
     154: ([255, 255, 255, 0], (255, 255, 255, 0)),
-    155: ([1, 192, 168, 1], (1, 192, 168, 1)),
-    156: ([1, 8, 8, 8], (1, 8, 8, 8)),
+    155: ([192, 168, 1, 1], (192, 168, 1, 1)),
+    156: ([8, 8, 8, 8], (8, 8, 8, 8)),
+    157: ([1], True),
+    246: (uint64(987654321), 987654321),
 }
 
 # id: (Python params, expected bytes)
@@ -120,19 +116,12 @@ SETTER_CASES = {
     150: ([1], [1]),
     151: (["MyWifi"], list(b"MyWifi\x00")),
     152: (["secret"], list(b"secret\x00")),
+    153: ([1, 192, 168, 1, 1], [1, 192, 168, 1, 1]),
+    154: ([255, 255, 255, 0], [255, 255, 255, 0]),
+    155: ([192, 168, 1, 1], [192, 168, 1, 1]),
+    156: ([8, 8, 8, 8], [8, 8, 8, 8]),
     170: ([5.0], floats(5.0)),
-}
-
-BROKEN_SETTERS = {
-    # Format '<X' * n -> struct.error
     243: ([1, 10], list(struct.pack("<LL", 1, 10))),
-}
-
-BROKEN_WIFI_SETTERS = {
-    153: [1, 192, 168, 1, 1],
-    154: [255, 255, 255, 0],
-    155: [1, 192, 168, 1],
-    156: [1, 8, 8, 8],
 }
 
 
@@ -150,8 +139,7 @@ class TestParserTable(unittest.TestCase):
     def test_all_getter_ids_are_covered_by_tests(self):
         """Every ID with a getter parser has a test case."""
         getter_ids = {i for i, p in parsers.items() if p[0] is not None}
-        covered = set(GETTER_CASES) | set(BROKEN_GETTERS)
-        self.assertEqual(getter_ids - covered, set())
+        self.assertEqual(getter_ids - set(GETTER_CASES), set())
 
 
 class TestGetterParsers(unittest.TestCase):
@@ -173,40 +161,6 @@ class TestGetterParsers(unittest.TestCase):
         """A response with the wrong length raises struct.error."""
         with self.assertRaises(struct.error):
             parsers[10][0](floats(1, 2, 3))   # pose needs 8 floats
-
-
-@pytest.mark.xfail(strict=True, raises=struct.error, reason="Bug in parser.py: format '<B' * n instead of '<' + 'B' * n")
-class TestBrokenByteGetters(unittest.TestCase):
-    """Getters affected by the '<B' * n format bug."""
-
-    def test_alarm_state(self):
-        """ID 20: alarm state can be parsed."""
-        parsers[20][0](BROKEN_GETTERS[20][0])
-
-    def test_io_multiplexing(self):
-        """ID 130: IO multiplexing can be parsed."""
-        raw, expected = BROKEN_GETTERS[130]
-        self.assertEqual(parsers[130][0](raw), expected)
-
-    def test_io_do(self):
-        """ID 131: digital outputs can be parsed."""
-        raw, expected = BROKEN_GETTERS[131]
-        self.assertEqual(parsers[131][0](raw), expected)
-
-    def test_io_di(self):
-        """ID 133: digital inputs can be parsed."""
-        raw, expected = BROKEN_GETTERS[133]
-        self.assertEqual(parsers[133][0](raw), expected)
-
-    def test_color_sensor(self):
-        """ID 137: color sensor values can be parsed."""
-        raw, expected = BROKEN_GETTERS[137]
-        self.assertEqual(parsers[137][0](raw), expected)
-
-    def test_wifi_address(self):
-        """ID 153: WiFi address can be parsed."""
-        raw, expected = BROKEN_GETTERS[153]
-        self.assertEqual(parsers[153][0](raw), expected)
 
 
 class TestSetterParsers(unittest.TestCase):
@@ -231,18 +185,6 @@ class TestSetterParsers(unittest.TestCase):
     def test_end_effector_params(self):
         """ID 60: end effector offsets (x, y, z) can be packed."""
         self.assertEqual(parsers[60][3]([1.0, 2.0, 3.0]), floats(1, 2, 3))
-
-    @pytest.mark.xfail(strict=True, raises=struct.error, reason="Bug in parser.py: format '<B' * n")
-    def test_wifi_setters(self):
-        """IDs 153-156: WiFi network settings can be packed."""
-        for msg_id, params in BROKEN_WIFI_SETTERS.items():
-            self.assertEqual(parsers[msg_id][3](params), params)
-
-    @pytest.mark.xfail(strict=True, raises=struct.error, reason="Bug in parser.py: ID 243 format '<L' * 2")
-    def test_start_queue_download(self):
-        """ID 243: queue download params can be packed."""
-        params, expected = BROKEN_SETTERS[243]
-        self.assertEqual(parsers[243][3](params), expected)
 
 
 class TestQueuedResponseParsers(unittest.TestCase):

@@ -11,7 +11,8 @@ from types import SimpleNamespace
 from unittest.mock import call, patch
 
 from DobotHub.dobot import Dobot, find_port
-from DobotHub.exceptions import DobotConnectionError, DobotError, DobotTimeoutError
+from DobotHub.exceptions import (DobotAlarmError, DobotConnectionError, DobotError,
+                                 DobotTimeoutError, DobotValueError)
 from DobotHub.types import GP2, GP4, MODE_PTP, Joints, Pose, Position
 
 
@@ -31,6 +32,7 @@ class DobotTestCase(unittest.TestCase):
         self.bot = Dobot("COM_TEST")
         self.client = self.bot.client
         self.client.reset_mock()          # do not count calls from __init__
+        self.client.get_alarms_state.return_value = 0
 
 
 class WaitPatchedTestCase(DobotTestCase):
@@ -53,12 +55,42 @@ class TestInit(unittest.TestCase):
         Dobot("COM7")
         client_cls.assert_called_once_with("COM7")
 
+    @patch("DobotHub.dobot.find_port", return_value="COM9")
+    @patch("DobotHub.dobot.Client")
+    def test_without_port_uses_find_port(self, client_cls, find):
+        """Without a port, the port detected by find_port() is used."""
+        Dobot()
+        find.assert_called_once_with()
+        client_cls.assert_called_once_with("COM9")
+
+    @patch("DobotHub.dobot.find_port")
+    @patch("DobotHub.dobot.Client")
+    def test_with_port_skips_find_port(self, client_cls, find):
+        """With a port, find_port() is not called."""
+        Dobot("COM7")
+        find.assert_not_called()
+
+    @patch("DobotHub.dobot.list_ports.comports", return_value=[])
+    @patch("DobotHub.dobot.Client")
+    def test_without_port_and_no_dobot_raises(self, client_cls, _):
+        """Without a port and without a connected Dobot, DobotConnectionError is raised."""
+        with self.assertRaises(DobotConnectionError):
+            Dobot()
+        client_cls.assert_not_called()
+
     @patch("DobotHub.dobot.Client")
     def test_resets_and_starts_queue_first(self, client_cls):
-        """The queue is stopped, cleared and started before anything else."""
+        """The queue is stopped and cleared, then alarms are cleared before the queue is started."""
         Dobot("COM7")
         calls = client_cls.return_value.method_calls
-        self.assertEqual(calls[:3], [call.stop_queue(True), call.clear_queue(), call.start_queue()])
+        self.assertEqual(calls[:4], [call.stop_queue(True), call.clear_queue(),
+                                     call.clear_alarms_state(), call.start_queue()])
+
+    @patch("DobotHub.dobot.Client")
+    def test_clears_old_alarms(self, client_cls):
+        """Alarms from before the connection are cleared."""
+        Dobot("COM7")
+        client_cls.return_value.clear_alarms_state.assert_called_once_with()
 
     @patch("DobotHub.dobot.Client")
     def test_sets_default_motion_params(self, client_cls):
@@ -232,6 +264,78 @@ class TestWaitTimeout(DobotTestCase):
         self.assertIn("10.0 s", str(ctx.exception))
 
 
+class TestWaitAlarms(DobotTestCase):
+    """wait() raises DobotAlarmError if an alarm is active."""
+
+    ALARM = 1 << 0x11
+
+    def setUp(self):
+        """Queue marker 5, constant pose."""
+        super().setUp()
+        self.client.wait.return_value = 5
+        self.client.get_pose.return_value = (200, 0, 50, 0, 0, 0, 0, 0)
+
+    def test_alarm_while_waiting(self):
+        """An alarm during a command raises at once, without waiting for the timeout."""
+        self.client.get_current_queue_index.return_value = 3
+        self.client.get_alarms_state.side_effect = [0, self.ALARM]
+        with self.assertRaises(DobotAlarmError) as ctx:
+            self.bot.wait()
+        self.assertEqual(ctx.exception.alarms, self.ALARM)
+        self.assertEqual(self.sleep.call_count, 1)
+
+    def test_alarm_stops_and_empties_queue(self):
+        """On an alarm the queue is stopped and emptied, but not started again."""
+        self.client.get_current_queue_index.return_value = 3
+        self.client.get_alarms_state.return_value = self.ALARM
+        with self.assertRaises(DobotAlarmError):
+            self.bot.wait()
+        self.assertEqual(self.client.method_calls[-2:], [call.stop_queue(True), call.clear_queue()])
+        self.client.start_queue.assert_not_called()
+
+    def test_queue_not_stopped_without_alarm(self):
+        """Without an alarm, wait() does not touch the queue."""
+        self.client.get_current_queue_index.return_value = 5
+        self.bot.wait()
+        self.client.stop_queue.assert_not_called()
+        self.client.clear_queue.assert_not_called()
+
+    def test_alarm_when_queue_is_done(self):
+        """A command skipped because of an alarm is reported, although the queue is finished."""
+        self.client.get_current_queue_index.return_value = 5
+        self.client.get_alarms_state.return_value = self.ALARM
+        with self.assertRaises(DobotAlarmError):
+            self.bot.wait()
+
+    def test_move_to_reports_alarm(self):
+        """move_to() with wait=True passes the alarm on."""
+        self.client.get_current_queue_index.return_value = 5
+        self.client.get_alarms_state.return_value = self.ALARM
+        with self.assertRaises(DobotAlarmError):
+            self.bot.move_to(500, 0, 50, 0)
+
+    def test_homing_checks_alarms_only_at_the_end(self):
+        """While homing, alarms are not checked; after homing they are."""
+        self.client.set_homing_command.return_value = 4
+        self.client.get_current_queue_index.side_effect = [3, 3, 5]
+        self.bot.home()
+        self.client.get_alarms_state.assert_called_once_with()
+
+        self.client.get_current_queue_index.side_effect = [3, 5]
+        self.client.get_alarms_state.return_value = self.ALARM
+        with self.assertRaises(DobotAlarmError):
+            self.bot.home()
+
+    def test_stuck_homing_with_alarm(self):
+        """If homing gets stuck with an active alarm, the alarm is raised instead of the timeout."""
+        self.client.set_homing_command.return_value = 4
+        self.client.get_current_queue_index.return_value = 3
+        self.client.get_alarms_state.return_value = self.ALARM
+        with patch("DobotHub.dobot.time", side_effect=itertools.count(0, 60)):
+            with self.assertRaises(DobotAlarmError):
+                self.bot.home()
+
+
 class TestMotion(WaitPatchedTestCase):
     """Homing, point-to-point motion, paths and jog."""
 
@@ -262,15 +366,27 @@ class TestMotion(WaitPatchedTestCase):
         self.bot.move_to(200, 0, 50, 0, wait=False)
         self.wait.assert_not_called()
 
-    def test_move_to_relative_uses_cartesian_increment(self):
-        """move_to_relative() uses mode MOVL_INC."""
-        self.bot.move_to_relative(0, 0, 10, 0)
-        self.client.set_point_to_point_command.assert_called_once_with(MODE_PTP.MOVL_INC, 0, 0, 10, 0)
+    def test_cartesian_modes(self):
+        """move_* use joint interpolation, slide_* linear moves; all take x, y, z in mm."""
+        cases = [
+            ("move_to", MODE_PTP.MOVJ_XYZ),               # default, before: 3 = JUMP_ANGLE
+            ("slide_to", MODE_PTP.MOVL_XYZ),              # before: 4 = MOVJ_ANGLE
+            ("move_to_relative", MODE_PTP.MOVJ_XYZ_INC),  # before: 7 = MOVL_INC
+            ("slide_to_relative", MODE_PTP.MOVL_INC),     # before: 6 = MOVJ_INC (joint degrees)
+        ]
+        for name, mode in cases:
+            with self.subTest(method=name):
+                self.client.reset_mock()
+                self.wait.reset_mock()
+                getattr(self.bot, name)(200, 10, 50, 5)
+                self.client.set_point_to_point_command.assert_called_once_with(mode, 200, 10, 50, 5)
+                self.wait.assert_called_once()
 
-    def test_slide_to_relative(self):
-        """slide_to_relative() uses mode MOVJ_INC."""
+    def test_relative_without_wait(self):
+        """move_to_relative() and slide_to_relative() with wait=False do not wait."""
+        self.bot.move_to_relative(0, 0, 10, 0, wait=False)
         self.bot.slide_to_relative(5, 0, 0, 0, wait=False)
-        self.client.set_point_to_point_command.assert_called_once_with(MODE_PTP.MOVJ_INC, 5, 0, 0, 0)
+        self.wait.assert_not_called()
 
     def test_speed(self):
         """speed() sets the PTP common and coordinate parameters."""
@@ -307,9 +423,12 @@ class TestMotion(WaitPatchedTestCase):
                 self.client.set_jog_command.assert_called_once_with(0, cmd)
 
     def test_jog_invalid_axis(self):
-        """jog() with an unknown axis raises KeyError."""
-        with self.assertRaises(KeyError):
+        """jog() with an unknown axis raises DobotValueError (also a ValueError) and sends nothing."""
+        with self.assertRaises(DobotValueError) as ctx:
             self.bot.jog("a", 1)
+        self.assertIsInstance(ctx.exception, ValueError)
+        self.assertIn("'a'", str(ctx.exception))
+        self.client.set_jog_command.assert_not_called()
 
 
 class TestSafeMove(WaitPatchedTestCase):
@@ -333,7 +452,7 @@ class TestSafeMove(WaitPatchedTestCase):
             call(line, 250, 50, 100.0, 10),   # horizontal at safe height, rotates r
             call(line, 250, 50, 20, 10),      # down to the target
         ])
-        self.assertEqual(self.wait.call_count, 2)   # before reading the pose and at the end
+        self.assertEqual(self.wait.call_count, 4)   # before reading the pose and after each part
 
     def test_custom_safe_height(self):
         """safe_z overrides the default travel height."""
@@ -356,9 +475,16 @@ class TestSafeMove(WaitPatchedTestCase):
         self.assertEqual(self.ptp_calls()[1].args[3], 140)
 
     def test_without_wait(self):
-        """safe_move(wait=False) only waits before reading the pose."""
+        """safe_move(wait=False) does not wait for the last part (down)."""
         self.bot.safe_move(250, 50, 20, 0, wait=False)
-        self.wait.assert_called_once()
+        self.assertEqual(self.wait.call_count, 3)
+
+    def test_alarm_stops_before_lowering(self):
+        """If the horizontal part raises an alarm, the part down to the target is not sent."""
+        self.wait.side_effect = [None, None, DobotAlarmError()]   # start, up, across
+        with self.assertRaises(DobotAlarmError):
+            self.bot.safe_move(500, 0, 20, 0)
+        self.assertEqual([c.args[3] for c in self.ptp_calls()], [100.0, 100.0])
 
 
 class TestAlarms(DobotTestCase):
@@ -370,9 +496,38 @@ class TestAlarms(DobotTestCase):
         self.assertEqual(self.bot.get_alarms(), 0)
 
     def test_clear_alarms(self):
-        """clear_alarms() calls clear_alarms_state()."""
+        """clear_alarms() stops and empties the queue, clears the alarms and only then starts the queue."""
         self.bot.clear_alarms()
-        self.client.clear_alarms_state.assert_called_once_with()
+        self.assertEqual(self.client.method_calls, [call.stop_queue(True), call.clear_queue(),
+                                                    call.clear_alarms_state(), call.start_queue()])
+
+    def test_clear_alarms_discards_homing(self):
+        """After clear_alarms(), a discarded homing command no longer extends the timeout."""
+        self.client.set_homing_command.return_value = 50
+        self.bot.home(wait=False)
+        self.bot.clear_alarms()
+        self.assertEqual(self.bot._home_index, 0)
+
+    def test_get_alarm_codes(self):
+        """get_alarm_codes() returns the set bits of the bitmask as a sorted list."""
+        cases = {0: [], 1: [0], (1 << 0x11) | (1 << 0x40): [0x11, 0x40], 1 << 127: [127]}
+        for bitmask, codes in cases.items():
+            with self.subTest(bitmask=hex(bitmask)):
+                self.client.get_alarms_state.return_value = bitmask
+                self.assertEqual(self.bot.get_alarm_codes(), codes)
+
+    def test_check_alarms_without_alarm(self):
+        """check_alarms() does nothing if no alarm is active."""
+        self.client.get_alarms_state.return_value = 0
+        self.bot.check_alarms()
+
+    def test_check_alarms_raises(self):
+        """check_alarms() raises DobotAlarmError with the bitmask and the active alarm codes."""
+        self.client.get_alarms_state.return_value = (1 << 0x11) | (1 << 0x40)
+        with self.assertRaises(DobotAlarmError) as ctx:
+            self.bot.check_alarms()
+        self.assertEqual(ctx.exception.alarms, (1 << 0x11) | (1 << 0x40))
+        self.assertIn("0x11, 0x40", str(ctx.exception))
 
 
 class TestEffectors(WaitPatchedTestCase):
@@ -441,6 +596,14 @@ class TestConveyor(DobotTestCase):
         self.bot.conveyor_distance(-25, speed=50)
         self.assertEqual(self.client.set_conveyor_speed.call_args_list, [call(-50, 0), call(0, 0)])
         self.sleep.assert_called_once_with(0.5)
+
+    def test_conveyor_distance_invalid_speed(self):
+        """conveyor_distance() with speed <= 0 raises DobotValueError and does not start the belt."""
+        for speed in (0, -10):
+            with self.subTest(speed=speed):
+                with self.assertRaises(DobotValueError):
+                    self.bot.conveyor_distance(100, speed=speed)
+        self.client.set_conveyor_speed.assert_not_called()
 
 
 class TestSlidingRail(WaitPatchedTestCase):
@@ -567,13 +730,28 @@ class TestSensors(DobotTestCase):
         self.client.set_color_sensor.assert_called_once_with(0, 1, GP2, 1)
 
     def test_get_color(self):
-        """get_color() returns the Client color value."""
+        """get_color() reads the given port (default GP2) and returns the Client color value."""
         self.client.get_color_sensor.return_value = (1, 0, 0)
         self.assertEqual(self.bot.get_color(), (1, 0, 0))
+        self.client.get_color_sensor.assert_called_once_with(GP2)
+        self.bot.get_color(GP4)
+        self.client.get_color_sensor.assert_called_with(GP4)
 
 
 class TestClose(DobotTestCase):
     """Shutdown."""
+
+    def test_close_after_alarm_restarts_queue_first(self):
+        """With an active alarm, the queue is restarted first, so belt and tools are switched off."""
+        self.client.get_alarms_state.return_value = 1 << 0x11
+        self.bot.close()
+        names = [c[0] for c in self.client.method_calls]
+        self.assertLess(names.index("start_queue"), names.index("set_conveyor_speed"))
+
+    def test_close_without_alarm_keeps_queue(self):
+        """Without an alarm, close() does not discard queued commands."""
+        self.bot.close()
+        self.client.clear_queue.assert_not_called()
 
     def test_close_stops_everything(self):
         """close() stops conveyor and effectors and closes the connection last."""

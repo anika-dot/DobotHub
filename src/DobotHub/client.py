@@ -17,34 +17,52 @@ from time import sleep
 import serial
 import threading # needed for the client to handle multiple incoming messages
 
+from .exceptions import DobotConnectionError, DobotProtocolError
 from .message import Message
+
+READ_TIMEOUT = 2.0   # Seconds to wait for a response, then DobotTimeoutError
 
 
 class Client:
     def __init__(self, port):
         threading.Thread.__init__(self)
         self.lock = threading.Lock()
+        self.port = port
 
-        self.serial = serial.Serial(
-            port=port,
-            baudrate=115200,
-            parity=serial.PARITY_NONE,
-            stopbits=serial.STOPBITS_ONE,
-            bytesize=serial.EIGHTBITS
-        )
+        # Read timeout (before: read blocked forever) and DobotConnectionError
+        try:
+            self.serial = serial.Serial(
+                port=port,
+                baudrate=115200,
+                parity=serial.PARITY_NONE,
+                stopbits=serial.STOPBITS_ONE,
+                bytesize=serial.EIGHTBITS,
+                timeout=READ_TIMEOUT
+            )
+        except serial.SerialException as e:
+            raise DobotConnectionError(
+                f"Cannot open port {port}. Check the port and that no other program "
+                f"(e.g. DobotStudio) is using it.", port=port) from e
 
     def send(self, message):
-        # Changed 
-        #self.lock.acquire()
-        #self.serial.write(message.package())
-        #self.serial.flush()
-        #response = Message.read(self.serial)
-        #self.lock.release()
-        #return response.params
+        """
+        ded. Send a message and return the parsed response params.
+        Raises DobotConnectionError, DobotTimeoutError or DobotProtocolError.
+        """
+        if not self.serial.is_open:
+            raise DobotConnectionError(f"Connection to {self.port} is closed.", port=self.port)
         with self.lock:
-            self.serial.write(message.package())
-            self.serial.flush()
-            response = Message.read(self.serial)
+            try:
+                self.serial.write(message.package())
+                self.serial.flush()
+                response = Message.read(self.serial)
+            except serial.SerialException as e:
+                raise DobotConnectionError(
+                    f"Connection to {self.port} lost. Check the USB cable.", port=self.port) from e
+        if response.id != message.id:
+            raise DobotProtocolError(
+                f"Invalid response from the Dobot: message ID {response.id}, expected {message.id}.",
+                message_id=response.id)
         return response.params
 
     def connected(self):
@@ -52,7 +70,7 @@ class Client:
 
     def close(self):
         """
-        Added. Close the serial connection to the Dobot.
+        Close the serial connection to the Dobot.
         """
         if self.serial.is_open:
             self.serial.close()
@@ -118,7 +136,11 @@ class Client:
         return self.send(request)
 
     def clear_alarms_state(self):
-        request = Message([0xAA, 0xAA], 2, 21, True, False, [], direction='out')
+        """
+        Added. Clear all alarms: ID 20 with rw=1, as in pydobotplus.
+        The protocol PDF says ID 21, but with it the alarms stayed active.
+        """
+        request = Message([0xAA, 0xAA], 2, 20, True, False, [], direction='out')
         return self.send(request)
 
     def get_homing_paramaters(self):
@@ -135,7 +157,8 @@ class Client:
 
     def home(self):
         """
-        Added. Home Dobot to it's zero-point positions."""
+        Home Dobot to it's zero-point positions.
+        """
         request = Message([0xAA, 0xAA], 2, 31, True, True, [0x00], direction='out')
         return self.send(request)
 
@@ -204,7 +227,6 @@ class Client:
         request = Message([0xAA, 0xAA], 2, 70, False, False, [], direction='out')
         return self.send(request)
 
-    # TODO: Does not work - but is implemented according to spec. Bad documentation?
     def set_jog_joint_params(self, velocity, acceleration, queue=True):
         request = Message([0xAA, 0xAA], 2, 70, True, queue, velocity + acceleration, direction='out')
         return self.send(request)
@@ -213,7 +235,6 @@ class Client:
         request = Message([0xAA, 0xAA], 2, 71, False, False, [], direction='out')
         return self.send(request)
 
-    # TODO: Does not work - but is implemented according to spec. Bad documentation?
     def set_jog_coordinate_params(self, velocity, acceleration, queue=True):
         request = Message([0xAA, 0xAA], 2, 71, True, queue, velocity + acceleration, direction='out')
         return self.send(request)
@@ -222,7 +243,6 @@ class Client:
         request = Message([0xAA, 0xAA], 2, 72, False, False, [], direction='out')
         return self.send(request)
 
-    # TODO: Does not work - but is implemented according to spec. Bad documentation?
     def set_jog_common_params(self, velocity_ratio, acceleration_ratio, queue=True):
         request = Message([0xAA, 0xAA], 2, 72, True, queue, [velocity_ratio, acceleration_ratio], direction='out')
         return self.send(request)
@@ -343,7 +363,7 @@ class Client:
 
     def wait_until_done(self, target_index=None):
         """
-        Added. Waits until the Dobot has processed all commands up to the specified index.
+        Waits until the Dobot has processed all commands up to the specified index.
         If no index is specified, it waits for the end of the current queue.
         """
         sleep(0.1)
@@ -394,7 +414,7 @@ class Client:
 
     def set_conveyor_speed(self, speed, index=0, enable=True, queue=True):
         """
-        Added. Run the conveyor belt at the given speed in mm/s (negative = reverse).
+        Run the conveyor belt at the given speed in mm/s (negative = reverse).
         Conversion from mm/s to motor pulses/s as in the official Dobot demo.
         """
         steps_per_circle = 360.0 / 1.8 * 10.0 * 16.0
@@ -402,22 +422,28 @@ class Client:
         pulses = round(speed * steps_per_circle / mm_per_circle)  # int32 pulses/s
         return self.set_extended_motor_velocity(index, enable, pulses, queue)
 
-    def get_color_sensor(self, index):
+    def get_color_sensor(self, port, version=1):
+        """
+        Added. Returns (r, g, b) of the color sensor on the given port; 1 = color detected.
+        version: 0 = sensor V1, 1 = sensor V2.
+        """
         request = Message([0xAA, 0xAA], 2, 137, False, False, [], direction='out')
+        # Not in the protocol PDF (says "Empty"); payload as in pydobotplus 0.1.2
+        request.raw_params = [port, 1, version]
         return self.send(request)
 
     def set_color_sensor(self, index, enable, port, version, queue=True):
         request = Message([0xAA, 0xAA], 2, 137, True, queue, [enable, port, version], direction='out')
         return self.send(request)
 
-    def get_ir_switch(self, port): # Added. Changed from "index" to "port" 
+    def get_ir_switch(self, port): # Changed from "index" to "port" 
         request = Message([0xAA, 0xAA], 2, 138, False, False, [], direction='out')
-        request.raw_params = [port]  # Added. getters have no out-parser, so set the payload directly
+        request.raw_params = [port]  # Getters have no out-parser, so set the payload directly
         return self.send(request)
 
     def get_ir_state(self, port):
         """
-        Added. Returns True if the IR sensor (light barrier) on the given port detects an object.
+        Returns True if the IR sensor (light barrier) on the given port detects an object.
         The sensor must be enabled first with set_ir_switch().
         """
         result = self.get_ir_switch(port)

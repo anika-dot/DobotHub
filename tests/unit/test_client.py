@@ -12,9 +12,12 @@ from unittest.mock import patch
 
 import pytest
 
-from DobotHub.client import Client
-from DobotHub.exceptions import DobotError
-from DobotHub.types import GP4
+import serial
+
+from DobotHub.client import READ_TIMEOUT, Client
+from DobotHub.exceptions import (DobotConnectionError, DobotError, DobotProtocolError,
+                                 DobotTimeoutError)
+from DobotHub.types import GP2, GP4
 from tests.helpers import Frame, FakeSerial, floats, frame, uint64
 
 
@@ -48,7 +51,7 @@ REQUEST_CASES = [
     ("reset_pose", (1, 10.0, 20.0), Frame(11, True, False, list(struct.pack("<Bff", 1, 10, 20)))),
     # alarm
     ("get_alarms_state", (), Frame(20, False, False, [])),
-    ("clear_alarms_state", (), Frame(21, True, False, [])),
+    ("clear_alarms_state", (), Frame(20, True, False, [])),
     # homing
     ("get_homing_paramaters", (), Frame(30, False, False, [])),
     ("set_homing_parameters", (200, 0, 50, 0), Frame(30, True, True, floats(200, 0, 50, 0))),
@@ -89,6 +92,8 @@ REQUEST_CASES = [
     ("set_io_do", (2, 1), Frame(131, True, True, B(2, 1))),
     ("set_extended_motor_velocity", (0, True, 1000), Frame(135, True, True, list(struct.pack("<BBi", 0, 1, 1000)))),
     ("set_color_sensor", (0, 1, 1, 1), Frame(137, True, True, B(1, 1, 1))),
+    ("get_color_sensor", (GP2,), Frame(137, False, False, B(GP2, 1, 1))),      # port, 1, version
+    ("get_color_sensor", (GP2, 0), Frame(137, False, False, B(GP2, 1, 0))),
     ("set_ir_switch", (0, 1, GP4, 1), Frame(138, True, True, B(1, GP4, 1))),
     ("get_ir_switch", (GP4,), Frame(138, False, False, B(GP4))),
     # queue control
@@ -125,6 +130,7 @@ class TestConnection(ClientTestCase):
         kwargs = self.serial_cls.call_args.kwargs
         self.assertEqual(kwargs["port"], "COM_TEST")
         self.assertEqual(kwargs["baudrate"], 115200)
+        self.assertEqual(kwargs["timeout"], READ_TIMEOUT)   # read never blocks forever
 
     def test_connected_and_close(self):
         """
@@ -158,8 +164,8 @@ class TestRequests(ClientTestCase):
                 self.setUp()
                 try:
                     getattr(self.client, name)(*args)
-                except (struct.error, IndexError):
-                    pass   # Here, only the sent request is checked, not the response.
+                except DobotProtocolError:
+                    pass   # Here, only the sent request is checked, not the (empty) response.
                 self.assertEqual(len(self.fake.requests), 1, "exactly one packet expected")
                 self.assertEqual(self.fake.last, expected)
 
@@ -237,6 +243,29 @@ class TestResponses(ClientTestCase):
         self.fake.responses[30] = floats(200, 0, 50, 0)
         self.assertEqual(self.client.get_homing_paramaters(), (200, 0, 50, 0))
 
+    def test_get_alarms_state(self):
+        """
+        Tests that get_alarms_state() returns the 16-byte alarm response as one int bitmask.
+        """
+        self.fake.responses[20] = [0] * 16
+        self.assertEqual(self.client.get_alarms_state(), 0)
+        self.fake.responses[20] = [0, 0, 0x02] + [0] * 13      # bit 17 = alarm code 0x11
+        self.assertEqual(self.client.get_alarms_state(), 1 << 17)
+
+    def test_get_color_sensor(self):
+        """
+        Tests that get_color_sensor() returns (r, g, b).
+        """
+        self.fake.responses[137] = [10, 20, 30]
+        self.assertEqual(self.client.get_color_sensor(GP2), (10, 20, 30))
+
+    def test_get_io_di(self):
+        """
+        Tests that get_io_di() returns (address, level).
+        """
+        self.fake.responses[133] = [4, 1]
+        self.assertEqual(self.client.get_io_di(), (4, 1))
+
     def test_get_sliding_rail_status(self):
         """
         Tests that get_sliding_rail_status() returns the enabled flag.
@@ -308,37 +337,82 @@ class TestWaitUntilDone(ClientTestCase):
         self.assertEqual(idx.call_count, 3)
 
 
-class TestKnownBugs(ClientTestCase):
+class TestErrors(ClientTestCase):
     """
-    Tests for known bugs in the Client implementation.
+    Tests that connection and response problems raise the matching DobotError.
     """
+    def test_port_cannot_be_opened(self):
+        """
+        A SerialException when opening the port becomes a DobotConnectionError with the port.
+        """
+        self.serial_cls.side_effect = serial.SerialException("access denied")
+        with self.assertRaises(DobotConnectionError) as ctx:
+            Client("COM99")
+        self.assertEqual(ctx.exception.port, "COM99")
+        self.assertIn("COM99", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, serial.SerialException)
+
+    def test_send_on_closed_connection(self):
+        """
+        Sending after close() raises DobotConnectionError and sends nothing.
+        """
+        self.client.close()
+        with self.assertRaises(DobotConnectionError):
+            self.client.get_pose()
+        self.assertEqual(self.fake.requests, [])
+
+    def test_connection_lost_while_sending(self):
+        """
+        A SerialException during write (e.g. USB unplugged) becomes a DobotConnectionError.
+        """
+        with patch.object(self.fake, "write", side_effect=serial.SerialException("device gone")):
+            with self.assertRaises(DobotConnectionError):
+                self.client.get_pose()
+        self.assertFalse(self.client.lock.locked())
+
     def test_lock_released_on_error(self):
         """
         The lock is released even if parsing the response fails.
         """
-        self.fake.responses[10] = floats(1, 2, 3)   # Pose too short -> struct.error during parsing in send()
-        with self.assertRaises(struct.error):
+        self.fake.responses[10] = floats(1, 2, 3)   # Pose too short -> DobotProtocolError in send()
+        with self.assertRaises(DobotProtocolError) as ctx:
             self.client.get_pose()
+        self.assertEqual(ctx.exception.message_id, 10)
         self.assertFalse(self.client.lock.locked())
 
-    @pytest.mark.xfail(strict=True, reason="Message.read returns None -> send() raises AttributeError instead of DobotError")
     def test_invalid_response_raises_dobot_error(self):
         """
-        A response with a wrong header raises a DobotError.
+        A response with a wrong header raises a DobotProtocolError (a DobotError).
         """
         self.fake.auto_respond = False
         self.fake.queue(b"\x00\x00\x00")
-        with self.assertRaises(DobotError):
+        with self.assertRaises(DobotProtocolError):
             self.client.get_pose()
 
-    @pytest.mark.xfail(strict=True, reason="Message.read returns None on timeout -> AttributeError instead of DobotError")
     def test_timeout_raises_dobot_error(self):
         """
-        A missing response (timeout) raises a DobotError.
+        A missing response (timeout) raises a DobotTimeoutError (a DobotError).
         """
         self.fake.auto_respond = False
-        with self.assertRaises(DobotError):
+        with self.assertRaises(DobotTimeoutError) as ctx:
             self.client.get_pose()
+        self.assertIsInstance(ctx.exception, DobotError)
+
+    def test_response_with_other_message_id(self):
+        """
+        A response to another message ID raises a DobotProtocolError.
+        """
+        self.fake.auto_respond = False
+        self.fake.queue(frame(246, uint64(1), rw=True))     # answer to get_current_queue_index
+        with self.assertRaises(DobotProtocolError) as ctx:
+            self.client.get_device_time()                   # ID 4
+        self.assertIn("expected 4", str(ctx.exception))
+
+
+class TestKnownBugs(ClientTestCase):
+    """
+    Tests for known bugs in the Client implementation.
+    """
 
     @pytest.mark.xfail(strict=True, raises=struct.error, reason="Parser ID 60 packs 4 floats, method passes 3")
     def test_set_end_effector_params(self):
@@ -356,23 +430,16 @@ class TestKnownBugs(ClientTestCase):
         """
         self.client.set_point_to_point_sliding_rail_po_command(50, 1, 1)
 
-    @pytest.mark.xfail(strict=True, raises=struct.error, reason="Parser ID 137 format '<B' * 3")
-    def test_get_color_sensor(self):
+    @pytest.mark.xfail(strict=True, raises=struct.error,
+                       reason="Parser IDs 155/156 expect 4 values, methods pass 5 (incl. use_dhcp)")
+    def test_set_wifi_gateway_and_dns(self):
         """
-        get_color_sensor() returns (r, g, b).
+        set_wifi_gateway() and set_wifi_dns() can be sent.
         """
-        self.fake.responses[137] = [10, 20, 30]
-        self.assertEqual(self.client.get_color_sensor(0), (10, 20, 30))
+        self.client.set_wifi_gateway(0, 0, 192, 168, 1, 1)
+        self.client.set_wifi_dns(0, 0, 8, 8, 8, 8)
 
-    @pytest.mark.xfail(strict=True, raises=struct.error, reason="Parser ID 20 format '<B' * 16")
-    def test_get_alarms_state(self):
-        """
-        get_alarms_state() can parse the 16-byte alarm response.
-        """
-        self.fake.responses[20] = [0] * 16
-        self.client.get_alarms_state()
-
-    @pytest.mark.xfail(strict=True, raises=IndexError,
+    @pytest.mark.xfail(strict=True, raises=DobotProtocolError,
                        reason="Response to a non-queued setter (rw=1, queued=0) is read with the getter parser; "
                               "the response has no params -> x[0] fails")
     def test_non_queued_setter_with_empty_response(self):

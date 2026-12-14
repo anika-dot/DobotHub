@@ -3,6 +3,7 @@
 import struct
 import unittest
 
+from DobotHub.exceptions import DobotProtocolError, DobotTimeoutError
 from DobotHub.message import Message
 from tests.helpers import FakeSerial, decode, floats, frame, uint64
 
@@ -94,10 +95,24 @@ class TestParse(unittest.TestCase):
         self.assertEqual(msg.params, 1234)
 
     def test_parse_rejects_bad_checksum(self):
-        """A packet with a wrong checksum returns None."""
+        """A packet with a wrong checksum raises DobotProtocolError with the message ID."""
         data = bytearray(frame(10, floats(*[0] * 8)))
         data[-1] = (data[-1] + 1) % 256
-        self.assertIsNone(Message.parse(bytes(data)))
+        with self.assertRaises(DobotProtocolError) as ctx:
+            Message.parse(bytes(data))
+        self.assertEqual(ctx.exception.message_id, 10)
+        self.assertIn("checksum", str(ctx.exception))
+
+    def test_parse_rejects_wrong_length(self):
+        """Params that do not fit the parser raise DobotProtocolError (cause: struct.error)."""
+        with self.assertRaises(DobotProtocolError) as ctx:
+            Message.parse(frame(10, floats(1, 2, 3)))       # pose needs 8 floats
+        self.assertIsInstance(ctx.exception.__cause__, struct.error)
+
+    def test_parse_rejects_unknown_id(self):
+        """A message ID without parser entry raises DobotProtocolError."""
+        with self.assertRaises(DobotProtocolError):
+            Message.parse(frame(99))
 
     def test_package_and_parse_roundtrip(self):
         """A packed message can be parsed back to the same raw params."""
@@ -123,16 +138,26 @@ class TestRead(unittest.TestCase):
         self.assertEqual(Message.read(fake).params, 1)
         self.assertEqual(Message.read(fake).params, 2)
 
-    def test_read_wrong_header_returns_none(self):
-        """A frame with a wrong header returns None."""
+    def test_read_wrong_header_raises(self):
+        """A frame with a wrong header raises DobotProtocolError."""
         fake = FakeSerial()
         fake.queue(b"\x00\x00\x02\x0a\x00\xf6")
-        self.assertIsNone(Message.read(fake))
+        with self.assertRaises(DobotProtocolError):
+            Message.read(fake)
 
-    def test_read_timeout_returns_none(self):
-        """An empty buffer (serial timeout) returns None."""
+    def test_read_timeout_raises(self):
+        """An empty buffer (serial timeout) raises DobotTimeoutError."""
         # An empty buffer behaves like a serial timeout (read returns b"")
-        self.assertIsNone(Message.read(FakeSerial()))
+        with self.assertRaises(DobotTimeoutError):
+            Message.read(FakeSerial())
+
+    def test_read_incomplete_frame_raises(self):
+        """A frame that stops in the middle (timeout) raises DobotTimeoutError."""
+        fake = FakeSerial()
+        fake.queue(frame(10, floats(*[0] * 8))[:10])      # header ok, payload cut off
+        with self.assertRaises(DobotTimeoutError) as ctx:
+            Message.read(fake)
+        self.assertIn("Incomplete", str(ctx.exception))
 
 
 if __name__ == "__main__":
