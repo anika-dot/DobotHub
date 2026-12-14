@@ -51,7 +51,7 @@ REQUEST_CASES = [
     ("reset_pose", (1, 10.0, 20.0), Frame(11, True, False, list(struct.pack("<Bff", 1, 10, 20)))),
     # alarm
     ("get_alarms_state", (), Frame(20, False, False, [])),
-    ("clear_alarms_state", (), Frame(21, True, False, [])),
+    ("clear_alarms_state", (), Frame(20, True, False, [])),
     # homing
     ("get_homing_paramaters", (), Frame(30, False, False, [])),
     ("set_homing_parameters", (200, 0, 50, 0), Frame(30, True, True, floats(200, 0, 50, 0))),

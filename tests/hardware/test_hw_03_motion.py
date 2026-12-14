@@ -13,9 +13,11 @@ Without motion:  pytest --dobot -m "not motion"
 
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from DobotHub.exceptions import DobotAlarmError
 from DobotHub.types import MODE_PTP
 from tests.hardware.base import POSITION_TOLERANCE, SAFE_POINT, SAFE_POINT_2, HardwareTestCase
 
@@ -124,16 +126,13 @@ class TestSafeMove(MotionTestCase):
     def test_travels_at_safe_height(self):
         """While away from start and target (x, y), the arm stays at the safe height."""
         start, target = SAFE_POINT, SAFE_POINT_2
-        self.bot.safe_move(*target, safe_z=self.SAFE_Z, wait=False)
         samples = []
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            p = self.position()
-            samples.append(p)
-            if all(abs(a - e) < POSITION_TOLERANCE for a, e in zip(p[:3], target[:3])):
-                break
-            time.sleep(0.05)
-        self.bot.wait()
+        with ThreadPoolExecutor(max_workers=1) as pool:     # safe_move() blocks, so run it in a thread
+            move = pool.submit(self.bot.safe_move, *target, safe_z=self.SAFE_Z)
+            while not move.done():
+                samples.append(self.position())
+                time.sleep(0.05)
+            move.result()                                   # raises errors of safe_move()
 
         def away(p, point):
             """True if p is more than 2 mm from point in x/y."""
@@ -178,6 +177,33 @@ class TestPath(MotionTestCase):
         self.bot.follow_path_relative([(10, 0, 0), (0, 10, 0)])
         end = self.position()
         self.assertPositionAlmostEqual(end[:3], (start.x + 10, start.y + 10, start.z))
+
+
+class TestAlarm(MotionTestCase):
+    """Alarms during motion."""
+
+    UNREACHABLE = (500.0, 0.0, 50.0, 0.0)   # the reach of the arm is 320 mm
+
+    def tearDown(self):
+        """Clears the alarm, so the next test can move."""
+        self.bot.clear_alarms()
+
+    def test_unreachable_target_raises_alarm(self):
+        """move_to() an unreachable point raises DobotAlarmError; clear_alarms() resets it and the arm moves again."""
+        with self.assertRaises(DobotAlarmError) as ctx:
+            self.bot.move_to(*self.UNREACHABLE)
+        self.assertTrue(ctx.exception.alarms)
+
+        self.bot.clear_alarms()
+        self.assertEqual(self.bot.get_alarm_codes(), [], "clear_alarms() did not clear the alarm")
+        self.go_safe()
+
+    def test_safe_move_does_not_lower_after_alarm(self):
+        """If the target of safe_move() is unreachable, the arm stays at the safe height."""
+        with self.assertRaises(DobotAlarmError):
+            self.bot.safe_move(500.0, 0.0, 20.0, 0.0, safe_z=100.0)
+        time.sleep(1.0)                      # a remaining command would lower the arm now
+        self.assertAlmostEqual(self.position().z, 100.0, delta=POSITION_TOLERANCE)
 
 
 class TestJog(MotionTestCase):

@@ -44,8 +44,16 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `dobot.py`: `get_alarms()` docstring: returns an int bitmask, not a list.
 - `tests/hardware/test_hw_03_motion.py`: tests for the default mode of `move_to()`, the straight path of `slide_to()` and the mm offset of `slide_to_relative()`.
 - `client.py` / `dobot.py` / `tests/hardware/test_hw_02_params.py`: removed the "does not work" TODOs and `xfail` markers of the jog parameter setters (IDs 70-72); set and read back verified on hardware.
+- `dobot.py`: `wait()` (and every command with `wait=True`) raises `DobotAlarmError` as soon as an alarm is active; before, only a timeout after 10 s or no error at all if the Dobot skipped the command. While homing, alarms are checked at the end.
+- `dobot.py`: on an alarm, `wait()` stops and empties the queue before raising `DobotAlarmError`; the Dobot only skips the failed command and would run the remaining ones. Commands run again after `clear_alarms()`.
+- `dobot.py`: `safe_move()` sends its three parts one by one and checks for alarms after each, so the arm never lowers after a failed horizontal move; `wait=False` only skips waiting for the last part.
+- `dobot.py`: `close()` clears an active alarm first, otherwise belt, gripper and suction cup would not be switched off.
+- `dobot.py`: `Dobot()` clears old alarms when connecting, before it starts the queue; with an active alarm the queue does not start and no command is executed (verified on hardware).
+- `dobot.py`: `clear_alarms()` also stops, empties and restarts the queue, so it stops a running motion and discards queued commands; otherwise the next motion after an alarm never finished (seen on hardware).
+- `tests/hardware/test_hw_03_motion.py`: test that an unreachable target raises `DobotAlarmError`.
 
 ### Fixed
+- `client.py`: `clear_alarms_state()` uses ID 20 with rw=1 (as pydobotplus does) instead of ID 21 from the protocol PDF; with ID 21, alarm 0x11 stayed active after `clear_alarms()` on hardware.
 - `client.py` / `dobot.py`: `get_color_sensor()` sends port and version (as pydobotplus does; the protocol PDF says empty payload) and takes `port` instead of `index`, `get_color()` got a `port` parameter.
 - `parser.py`: struct format `'<B' * n` -> `'<' + 'B' * n` for IDs 130, 131, 133, 137, 153-156 and 243; before, `get_color()`, `get_io_di()`, `get_io_do()` etc. failed with `DobotProtocolError` and the setters with `struct.error`.
 - `parser.py`: ID 20 (`get_alarms()`) returns the 16 alarm bytes as one int bitmask; before, format `'<B' * 16` -> `struct.error`.

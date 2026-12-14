@@ -136,7 +136,11 @@ class Client:
         return self.send(request)
 
     def clear_alarms_state(self):
-        request = Message([0xAA, 0xAA], 2, 21, True, False, [], direction='out')
+        """
+        Added. Clear all alarms: ID 20 with rw=1, as in pydobotplus.
+        The protocol PDF says ID 21, but with it the alarms stayed active.
+        """
+        request = Message([0xAA, 0xAA], 2, 20, True, False, [], direction='out')
         return self.send(request)
 
     def get_homing_paramaters(self):

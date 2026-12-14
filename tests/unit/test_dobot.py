@@ -32,6 +32,7 @@ class DobotTestCase(unittest.TestCase):
         self.bot = Dobot("COM_TEST")
         self.client = self.bot.client
         self.client.reset_mock()          # do not count calls from __init__
+        self.client.get_alarms_state.return_value = 0
 
 
 class WaitPatchedTestCase(DobotTestCase):
@@ -79,10 +80,17 @@ class TestInit(unittest.TestCase):
 
     @patch("DobotHub.dobot.Client")
     def test_resets_and_starts_queue_first(self, client_cls):
-        """The queue is stopped, cleared and started before anything else."""
+        """The queue is stopped and cleared, then alarms are cleared before the queue is started."""
         Dobot("COM7")
         calls = client_cls.return_value.method_calls
-        self.assertEqual(calls[:3], [call.stop_queue(True), call.clear_queue(), call.start_queue()])
+        self.assertEqual(calls[:4], [call.stop_queue(True), call.clear_queue(),
+                                     call.clear_alarms_state(), call.start_queue()])
+
+    @patch("DobotHub.dobot.Client")
+    def test_clears_old_alarms(self, client_cls):
+        """Alarms from before the connection are cleared."""
+        Dobot("COM7")
+        client_cls.return_value.clear_alarms_state.assert_called_once_with()
 
     @patch("DobotHub.dobot.Client")
     def test_sets_default_motion_params(self, client_cls):
@@ -256,6 +264,78 @@ class TestWaitTimeout(DobotTestCase):
         self.assertIn("10.0 s", str(ctx.exception))
 
 
+class TestWaitAlarms(DobotTestCase):
+    """wait() raises DobotAlarmError if an alarm is active."""
+
+    ALARM = 1 << 0x11
+
+    def setUp(self):
+        """Queue marker 5, constant pose."""
+        super().setUp()
+        self.client.wait.return_value = 5
+        self.client.get_pose.return_value = (200, 0, 50, 0, 0, 0, 0, 0)
+
+    def test_alarm_while_waiting(self):
+        """An alarm during a command raises at once, without waiting for the timeout."""
+        self.client.get_current_queue_index.return_value = 3
+        self.client.get_alarms_state.side_effect = [0, self.ALARM]
+        with self.assertRaises(DobotAlarmError) as ctx:
+            self.bot.wait()
+        self.assertEqual(ctx.exception.alarms, self.ALARM)
+        self.assertEqual(self.sleep.call_count, 1)
+
+    def test_alarm_stops_and_empties_queue(self):
+        """On an alarm the queue is stopped and emptied, but not started again."""
+        self.client.get_current_queue_index.return_value = 3
+        self.client.get_alarms_state.return_value = self.ALARM
+        with self.assertRaises(DobotAlarmError):
+            self.bot.wait()
+        self.assertEqual(self.client.method_calls[-2:], [call.stop_queue(True), call.clear_queue()])
+        self.client.start_queue.assert_not_called()
+
+    def test_queue_not_stopped_without_alarm(self):
+        """Without an alarm, wait() does not touch the queue."""
+        self.client.get_current_queue_index.return_value = 5
+        self.bot.wait()
+        self.client.stop_queue.assert_not_called()
+        self.client.clear_queue.assert_not_called()
+
+    def test_alarm_when_queue_is_done(self):
+        """A command skipped because of an alarm is reported, although the queue is finished."""
+        self.client.get_current_queue_index.return_value = 5
+        self.client.get_alarms_state.return_value = self.ALARM
+        with self.assertRaises(DobotAlarmError):
+            self.bot.wait()
+
+    def test_move_to_reports_alarm(self):
+        """move_to() with wait=True passes the alarm on."""
+        self.client.get_current_queue_index.return_value = 5
+        self.client.get_alarms_state.return_value = self.ALARM
+        with self.assertRaises(DobotAlarmError):
+            self.bot.move_to(500, 0, 50, 0)
+
+    def test_homing_checks_alarms_only_at_the_end(self):
+        """While homing, alarms are not checked; after homing they are."""
+        self.client.set_homing_command.return_value = 4
+        self.client.get_current_queue_index.side_effect = [3, 3, 5]
+        self.bot.home()
+        self.client.get_alarms_state.assert_called_once_with()
+
+        self.client.get_current_queue_index.side_effect = [3, 5]
+        self.client.get_alarms_state.return_value = self.ALARM
+        with self.assertRaises(DobotAlarmError):
+            self.bot.home()
+
+    def test_stuck_homing_with_alarm(self):
+        """If homing gets stuck with an active alarm, the alarm is raised instead of the timeout."""
+        self.client.set_homing_command.return_value = 4
+        self.client.get_current_queue_index.return_value = 3
+        self.client.get_alarms_state.return_value = self.ALARM
+        with patch("DobotHub.dobot.time", side_effect=itertools.count(0, 60)):
+            with self.assertRaises(DobotAlarmError):
+                self.bot.home()
+
+
 class TestMotion(WaitPatchedTestCase):
     """Homing, point-to-point motion, paths and jog."""
 
@@ -372,7 +452,7 @@ class TestSafeMove(WaitPatchedTestCase):
             call(line, 250, 50, 100.0, 10),   # horizontal at safe height, rotates r
             call(line, 250, 50, 20, 10),      # down to the target
         ])
-        self.assertEqual(self.wait.call_count, 2)   # before reading the pose and at the end
+        self.assertEqual(self.wait.call_count, 4)   # before reading the pose and after each part
 
     def test_custom_safe_height(self):
         """safe_z overrides the default travel height."""
@@ -395,9 +475,16 @@ class TestSafeMove(WaitPatchedTestCase):
         self.assertEqual(self.ptp_calls()[1].args[3], 140)
 
     def test_without_wait(self):
-        """safe_move(wait=False) only waits before reading the pose."""
+        """safe_move(wait=False) does not wait for the last part (down)."""
         self.bot.safe_move(250, 50, 20, 0, wait=False)
-        self.wait.assert_called_once()
+        self.assertEqual(self.wait.call_count, 3)
+
+    def test_alarm_stops_before_lowering(self):
+        """If the horizontal part raises an alarm, the part down to the target is not sent."""
+        self.wait.side_effect = [None, None, DobotAlarmError()]   # start, up, across
+        with self.assertRaises(DobotAlarmError):
+            self.bot.safe_move(500, 0, 20, 0)
+        self.assertEqual([c.args[3] for c in self.ptp_calls()], [100.0, 100.0])
 
 
 class TestAlarms(DobotTestCase):
@@ -409,9 +496,17 @@ class TestAlarms(DobotTestCase):
         self.assertEqual(self.bot.get_alarms(), 0)
 
     def test_clear_alarms(self):
-        """clear_alarms() calls clear_alarms_state()."""
+        """clear_alarms() stops and empties the queue, clears the alarms and only then starts the queue."""
         self.bot.clear_alarms()
-        self.client.clear_alarms_state.assert_called_once_with()
+        self.assertEqual(self.client.method_calls, [call.stop_queue(True), call.clear_queue(),
+                                                    call.clear_alarms_state(), call.start_queue()])
+
+    def test_clear_alarms_discards_homing(self):
+        """After clear_alarms(), a discarded homing command no longer extends the timeout."""
+        self.client.set_homing_command.return_value = 50
+        self.bot.home(wait=False)
+        self.bot.clear_alarms()
+        self.assertEqual(self.bot._home_index, 0)
 
     def test_get_alarm_codes(self):
         """get_alarm_codes() returns the set bits of the bitmask as a sorted list."""
@@ -645,6 +740,18 @@ class TestSensors(DobotTestCase):
 
 class TestClose(DobotTestCase):
     """Shutdown."""
+
+    def test_close_after_alarm_restarts_queue_first(self):
+        """With an active alarm, the queue is restarted first, so belt and tools are switched off."""
+        self.client.get_alarms_state.return_value = 1 << 0x11
+        self.bot.close()
+        names = [c[0] for c in self.client.method_calls]
+        self.assertLess(names.index("start_queue"), names.index("set_conveyor_speed"))
+
+    def test_close_without_alarm_keeps_queue(self):
+        """Without an alarm, close() does not discard queued commands."""
+        self.bot.close()
+        self.client.clear_queue.assert_not_called()
 
     def test_close_stops_everything(self):
         """close() stops conveyor and effectors and closes the connection last."""

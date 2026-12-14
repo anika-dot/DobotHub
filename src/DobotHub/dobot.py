@@ -57,9 +57,7 @@ class Dobot:
         self._home_index = 0    # Added. queue index of the last homing command
         self._rail_on = False   # Added. rail position is only polled while the rail is enabled
 
-        self.client.stop_queue(True)
-        self.client.clear_queue()
-        self.client.start_queue()
+        self.clear_alarms()     # also stops, empties and restarts the queue
 
         self.client.set_point_to_point_jump_params(10, 10)
         self.client.set_point_to_point_joint_params([100, 100, 100, 100], [100, 100, 100, 100]) # Geändert von 50 auf 100
@@ -149,13 +147,17 @@ class Dobot:
         """
         Added. Move vertically up to a safe height, horizontally to (x, y, r), then down to z.
         safe_z defaults to self.safe_z; the travel height is never below the start or target z.
+        Each part is only sent after the previous one succeeded, so the arm never lowers after an
+        alarm. Therefore wait=False only skips waiting for the last part (down).
         """
         self.wait()                                   # current pose must be final
         x0, y0, z0, r0 = self.client.get_pose()[:4]
         height = max(self.safe_z if safe_z is None else safe_z, z0, z)
         line = MODE_PTP.MOVL_XYZ                      # linear moves keep z constant
         self.client.set_point_to_point_command(line, x0, y0, height, r0)
+        self.wait()                                   # raises DobotAlarmError -> next part is not sent
         self.client.set_point_to_point_command(line, x, y, height, r)
+        self.wait()
         self.client.set_point_to_point_command(line, x, y, z, r)
         if wait:
             self.wait()
@@ -164,14 +166,19 @@ class Dobot:
     def wait(self, queue_index=None, timeout=None):
         """
         Block until all queued commands (incl. queue_index) are finished.
+        Raises DobotAlarmError as soon as an alarm is active (while homing: only at the end); the
+        queue is then stopped and emptied, and commands only run again after clear_alarms().
         Raises DobotTimeoutError if queue index and arm/rail position do not change for
-        timeout seconds, e.g. after an alarm. Default: self.wait_timeout, or self.home_timeout
+        timeout seconds. Default: self.wait_timeout, or self.home_timeout
         while homing, because the reported position does not change then.
         """
         marker = self.client.wait(0)          # no-op at the end of the queue
         last_state = None
         while True:
             index = self.client.get_current_queue_index()
+            homing = index < self._home_index
+            if not homing:
+                self._stop_on_alarm()         # also before returning: the Dobot skips a failed command
             if index >= marker:
                 return
             state = (index, self._motion_state())
@@ -179,14 +186,25 @@ class Dobot:
                 last_state = state
                 limit = timeout
                 if limit is None:
-                    homing = index < self._home_index
                     limit = self.home_timeout if homing else self.wait_timeout
                 deadline = time() + limit
             elif time() > deadline:
+                self._stop_on_alarm()         # not checked yet while homing
                 raise DobotTimeoutError(
-                    f"No progress for {limit} s (queue index {index}, waiting for {marker}). "
-                    "Check for alarms (get_alarms(), clear_alarms()) or unreachable targets.")
+                    f"No progress for {limit} s (queue index {index}, waiting for {marker}), "
+                    "no alarm active. Check that the arm is not blocked.")
             sleep(0.1)
+
+    def _stop_on_alarm(self):
+        """
+        Added. Like check_alarms(), but stops the arm and discards all queued commands before raising.
+        """
+        try:
+            self.check_alarms()
+        except DobotAlarmError:
+            self.client.stop_queue(True)
+            self.client.clear_queue()
+            raise
 
     def _motion_state(self):
         """
@@ -259,9 +277,14 @@ class Dobot:
 
     def clear_alarms(self):
         """
-        Clear all active alarms.
+        Clear all active alarms. Stops a running motion and discards all queued commands.
         """
-        self.client.clear_alarms_state()
+        # Without stopping and emptying the queue, the next motion after an alarm never finishes.
+        self.client.stop_queue(True)
+        self.client.clear_queue()
+        self.client.clear_alarms_state()   # before start_queue(): with an active alarm the queue does not start
+        self.client.start_queue()
+        self._home_index = 0               # a queued homing command was discarded
 
 # ----- Gripper -----
     def gripper_open(self, wait=True, delay=500):
@@ -472,6 +495,8 @@ class Dobot:
         """
         Stop all motion and close the connection to the Dobot.
         """
+        if self.get_alarms():
+            self.clear_alarms()     # after an alarm the queue is stopped, the commands below would not run
         self.conveyor_stop()
         self.client.set_end_effector_gripper(False, False)
         self.client.set_end_effector_suction_cup(False, False)

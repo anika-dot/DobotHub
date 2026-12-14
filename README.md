@@ -10,7 +10,7 @@ DobotHub standardization of python library for usage of Dobot Magician and addit
 - Sliding rail kit: enable/disable, read position, speed, absolute/relative moves, jog, combined arm + rail moves
 - Alarm handling (`get_alarms()`, `get_alarm_codes()`, `clear_alarms()`, `check_alarms()`)
 - Error handling: every error is a `DobotError` with a clear message (connection, timeout, invalid response, alarm, invalid argument)
-- `wait()` raises `DobotTimeoutError` after 10 s without progress instead of hanging
+- `wait()` raises `DobotAlarmError` on an alarm and `DobotTimeoutError` after 10 s without progress instead of hanging
 - Test suite with unit tests (no hardware) and hardware tests
 
 ## 🏗️ Project structure
@@ -97,7 +97,7 @@ All errors raised by DobotHub are subclasses of `DobotError` (`DobotHub.exceptio
 | `DobotConnectionError` | no Dobot found, port cannot be opened, connection closed or lost | `port` |
 | `DobotTimeoutError` | the Dobot does not respond within 2 s, the response is incomplete, or `wait()` sees no progress | |
 | `DobotProtocolError` | invalid response (wrong header, checksum, length or message ID) | `message_id` |
-| `DobotAlarmError` | `check_alarms()` finds active alarms (codes also via `get_alarm_codes()`) | `alarms` (bitmask) |
+| `DobotAlarmError` | an alarm is active during a command with `wait=True`, or in `wait()` / `check_alarms()` (codes also via `get_alarm_codes()`) | `alarms` (bitmask) |
 | `DobotValueError` | invalid argument, e.g. unknown jog axis (also a `ValueError`) | |
 
 ```python
@@ -111,7 +111,7 @@ except DobotConnectionError as e:
     raise SystemExit
 
 try:
-    bot.check_alarms()
+    bot.move_to(500, 0, 50, 0)   # unreachable
 except DobotAlarmError as e:
     print(e)                     # ... (alarm codes: 0x11). Reset them with clear_alarms().
     bot.clear_alarms()
@@ -127,21 +127,28 @@ bot.safe_move(200, 0, 30, 0, safe_z=80)    # custom travel height for this move
 bot.safe_z = 120                           # change the default travel height
 ```
 All three parts are linear moves (`MOVL_XYZ`). The travel height must be reachable at the start and target
-position, otherwise the Dobot raises an alarm and stops.
+position, otherwise `DobotAlarmError` is raised. Each part is only sent after the previous one succeeded, so the arm
+never lowers after a failed horizontal move. With `wait=False`, only the last part (down) is not waited for.
 
 ### Waiting and timeout
 Commands with `wait=True` block until the Dobot has finished them. If neither the queue nor the arm/rail
 position changes for `bot.wait_timeout` seconds (default 10 s), `wait()` raises `DobotTimeoutError`,
-e.g. after an alarm or an unreachable target. Long moves do not time out as long as the arm or rail moves.
+e.g. if the arm is blocked. On an alarm, e.g. an unreachable target, it stops the arm, discards all queued commands
+and raises `DobotAlarmError`. Until `clear_alarms()` is called, no further command is executed (not even `conveyor_stop()`).
+`Dobot()` clears old alarms when connecting. `clear_alarms()` also stops the arm and discards all queued commands,
+so send them again afterwards. Long moves do not time out as long as the arm or rail moves.
 The Dobot reports no position change while homing, so `bot.home_timeout` (default 120 s) applies there.
 ```python
-from DobotHub.exceptions import DobotTimeoutError
+from DobotHub.exceptions import DobotAlarmError, DobotTimeoutError
 
 bot.wait_timeout = 20                      # change the default
 try:
     bot.safe_move(250, 50, 20, 0)
-except DobotTimeoutError:
+except DobotAlarmError as e:
+    print(e)                               # shows the alarm codes
     bot.clear_alarms()
+except DobotTimeoutError as e:
+    print(e)
 ```
 
 ### Example: sliding rail kit
