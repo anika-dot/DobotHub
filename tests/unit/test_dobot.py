@@ -211,6 +211,26 @@ class TestWaitTimeout(DobotTestCase):
         self.client.get_sliding_rail_pose.side_effect = [100.0, 120.0, 140.0, 160.0]
         self.bot.wait()
 
+    def test_homing_without_reported_motion(self):
+        """Homing longer than wait_timeout with a constant pose does not raise."""
+        self.client.set_homing_command.return_value = 4
+        self.client.get_current_queue_index.side_effect = [3] * 10 + [5]   # about 54 s
+        self.bot.home()
+
+    def test_stuck_homing_raises_after_home_timeout(self):
+        """Homing that never finishes raises after home_timeout."""
+        self.client.set_homing_command.return_value = 4
+        with self.assertRaises(DobotTimeoutError) as ctx:
+            self.bot.home()
+        self.assertIn("120.0 s", str(ctx.exception))
+
+    def test_normal_timeout_after_homing(self):
+        """Once homing is finished, wait_timeout applies again."""
+        self.client.set_homing_command.return_value = 3       # already finished (index 3)
+        with self.assertRaises(DobotTimeoutError) as ctx:
+            self.bot.home()
+        self.assertIn("10.0 s", str(ctx.exception))
+
 
 class TestMotion(WaitPatchedTestCase):
     """Homing, point-to-point motion, paths and jog."""

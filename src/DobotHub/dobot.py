@@ -47,6 +47,8 @@ class Dobot:
         self.client = Client(port)
         self.safe_z = 100.0     # Added. default travel height in mm for safe_move()
         self.wait_timeout = 10.0  # Added. wait() raises after this many seconds without progress
+        self.home_timeout = 120.0  # Added. same, while homing (the Dobot reports no motion then)
+        self._home_index = 0    # Added. queue index of the last homing command
         self._rail_on = False   # Added. rail position is only polled while the rail is enabled
         #self.client = Client(port or find_dobot_port()) #TODO: A: Check if this option is needed?
 
@@ -90,8 +92,9 @@ class Dobot:
     def home(self, wait=True):
         """
         Move the Dobot to the home position.
+        Added. wait() allows self.home_timeout seconds until homing is finished.
         """
-        self.client.set_homing_command(0)
+        self._home_index = self.client.set_homing_command(0)
         if wait:
             self.wait()
 
@@ -158,12 +161,11 @@ class Dobot:
         """
         Added. Block until all queued commands (incl. queue_index) are finished.
         Raises DobotTimeoutError if queue index and arm/rail position do not change for
-        timeout seconds (default: self.wait_timeout), e.g. after an alarm.
+        timeout seconds, e.g. after an alarm. Default: self.wait_timeout, or self.home_timeout
+        while homing, because the reported position does not change then.
         """
-        timeout = self.wait_timeout if timeout is None else timeout
         marker = self.client.wait(0)          # no-op at the end of the queue
         last_state = None
-        deadline = time() + timeout
         while True:
             index = self.client.get_current_queue_index()
             if index >= marker:
@@ -171,10 +173,14 @@ class Dobot:
             state = (index, self._motion_state())
             if state != last_state:           # progress -> restart the timeout
                 last_state = state
-                deadline = time() + timeout
+                limit = timeout
+                if limit is None:
+                    homing = index < self._home_index
+                    limit = self.home_timeout if homing else self.wait_timeout
+                deadline = time() + limit
             elif time() > deadline:
                 raise DobotTimeoutError(
-                    f"No progress for {timeout} s (queue index {index}, waiting for {marker}). "
+                    f"No progress for {limit} s (queue index {index}, waiting for {marker}). "
                     "Check for alarms (get_alarms(), clear_alarms()) or unreachable targets.")
             sleep(0.1)
 

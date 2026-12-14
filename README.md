@@ -84,6 +84,7 @@ position, otherwise the Dobot raises an alarm and stops.
 Commands with `wait=True` block until the Dobot has finished them. If neither the queue nor the arm/rail
 position changes for `bot.wait_timeout` seconds (default 10 s), `wait()` raises `DobotTimeoutError`,
 e.g. after an alarm or an unreachable target. Long moves do not time out as long as the arm or rail moves.
+The Dobot reports no position change while homing, so `bot.home_timeout` (default 120 s) applies there.
 ```python
 from DobotHub.exceptions import DobotTimeoutError
 

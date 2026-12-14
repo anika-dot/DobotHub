@@ -31,6 +31,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - `client.py`: `send()` releases the lock if parsing fails (`with self.lock:`); before, all further calls blocked.
+- `dobot.py`: `wait()` raised `DobotTimeoutError` during `home()` although the robot was moving (the Dobot reports no position change while homing, seen on hardware with the rail); new `home_timeout` (120 s) applies until homing is finished.
 - `dobot.py`: `wait()` looped forever on an idle queue (compared with `>` against the current index); now queues `wait(0)` as marker and polls until it is reached.
 - `parser.py`: getters for IDs 61-63 (laser, suction cup, gripper state) checked `x[1] == 2`, now `== 1`; `get_end_effector_gripper()` reported grip off after `gripper_close()`.
 - `parser.py` / `client.py`: ID 135 (`set_extended_motor_velocity()`) sends speed as int32 instead of float, as in the official Dobot DLL (protocol PDF says float); conveyor did not move.
