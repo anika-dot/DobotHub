@@ -67,8 +67,8 @@ class Dobot:
         self.client.set_point_to_point_common_params(100, 100) # Geändert von 50 auf 100
         self.client.set_point_to_point_jump2_params(5, 5, 5)
 
-        self.client.set_jog_joint_params([50, 50, 50, 50], [50, 50, 50, 50]) # in client.py marked as "does not work"
-        self.client.set_jog_coordinate_params([50, 50, 50, 50], [50, 50, 50, 50]) # in client.py marked as "does not work"
+        self.client.set_jog_joint_params([50, 50, 50, 50], [50, 50, 50, 50])
+        self.client.set_jog_coordinate_params([50, 50, 50, 50], [50, 50, 50, 50])
         self.client.set_jog_common_params(50, 50)
 
         self.client.set_continous_trajectory_params(50, 50, 50)
@@ -438,11 +438,11 @@ class Dobot:
         Enable or disable the color sensor on the given port."""
         self.client.set_color_sensor(0, int(enable), port, 1)
 
-    def get_color(self):
+    def get_color(self, port=GP2):
         """
-        Returns (r, g, b) as detected by the color sensor.
+        Returns (r, g, b) as detected by the color sensor on the given port, e.g. (1, 0, 0) = red.
         """
-        return self.client.get_color_sensor(0)
+        return self.client.get_color_sensor(port)
 
 # ----- Jog -----
     _JOG = {'x': (1, 2), 'y': (3, 4), 'z': (5, 6), 'r': (7, 8)}

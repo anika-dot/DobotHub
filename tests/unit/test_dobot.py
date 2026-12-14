@@ -635,9 +635,12 @@ class TestSensors(DobotTestCase):
         self.client.set_color_sensor.assert_called_once_with(0, 1, GP2, 1)
 
     def test_get_color(self):
-        """get_color() returns the Client color value."""
+        """get_color() reads the given port (default GP2) and returns the Client color value."""
         self.client.get_color_sensor.return_value = (1, 0, 0)
         self.assertEqual(self.bot.get_color(), (1, 0, 0))
+        self.client.get_color_sensor.assert_called_once_with(GP2)
+        self.bot.get_color(GP4)
+        self.client.get_color_sensor.assert_called_with(GP4)
 
 
 class TestClose(DobotTestCase):

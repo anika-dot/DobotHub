@@ -26,6 +26,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `client.py`: `get_sliding_rail_status()` (ID 3 getter).
 - `dobot.py`: `safe_move()` moves up to a safe height, across and down (three linear moves); default height in `Dobot.safe_z` (100 mm). `JUMP_XYZ` only lifts relative to start/target and cannot use a fixed height.
 - `tests/hardware/test_hw_06_rail.py` and pytest marker `rail` for the sliding rail kit.
+- README: color sensor example and hint for the wrong socket (`get_color()` always returns `(1, 0, 0)`).
 
 ### Changed
 - `client.py`: `get_ir_switch()` takes `port` instead of `index` and sends it as payload.
@@ -42,8 +43,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `dobot.py`: `move_to_relative()` uses `MOVJ_XYZ_INC` (joint interpolation) instead of `MOVL_INC`, so all `move_*` are joint moves and all `slide_*` straight-line moves.
 - `dobot.py`: `get_alarms()` docstring: returns an int bitmask, not a list.
 - `tests/hardware/test_hw_03_motion.py`: tests for the default mode of `move_to()`, the straight path of `slide_to()` and the mm offset of `slide_to_relative()`.
+- `client.py` / `dobot.py` / `tests/hardware/test_hw_02_params.py`: removed the "does not work" TODOs and `xfail` markers of the jog parameter setters (IDs 70-72); set and read back verified on hardware.
 
 ### Fixed
+- `client.py` / `dobot.py`: `get_color_sensor()` sends port and version (as pydobotplus does; the protocol PDF says empty payload) and takes `port` instead of `index`, `get_color()` got a `port` parameter.
+- `parser.py`: struct format `'<B' * n` -> `'<' + 'B' * n` for IDs 130, 131, 133, 137, 153-156 and 243; before, `get_color()`, `get_io_di()`, `get_io_do()` etc. failed with `DobotProtocolError` and the setters with `struct.error`.
 - `parser.py`: ID 20 (`get_alarms()`) returns the 16 alarm bytes as one int bitmask; before, format `'<B' * 16` -> `struct.error`.
 - `dobot.py`: `move_to()` default mode was 3 (`JUMP_ANGLE`) and `slide_to()` used 4 (`MOVJ_ANGLE`), so x, y, z were taken as joint angles; now `MOVJ_XYZ` and `MOVL_XYZ` (mm).
 - `dobot.py`: `slide_to_relative()` used 6 (`MOVJ_INC`, joint increments in degrees); now `MOVL_INC` (offset in mm on a straight line).
@@ -62,7 +66,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Known issues
 Found by the test suite, marked as `xfail(strict=True)` until fixed:
-- `parser.py`: struct format `'<B' * n` instead of `'<' + 'B' * n` for IDs 130, 131, 133, 137, 153-156 and 243 -> `DobotProtocolError` when reading (e.g. `get_io_di()`, `get_color()`), `struct.error` when sending.
 - `parser.py`: ID 60 packs 4 floats, `set_end_effector_params()` passes 3.
 - `parser.py`: ID 89 expects 6 values, `set_point_to_point_sliding_rail_po_command()` passes 3.
+- `client.py`: `set_wifi_gateway()` and `set_wifi_dns()` pass 5 values (incl. `use_dhcp`), parser IDs 155 and 156 expect 4 -> `struct.error`.
 - `message.py`: response to a non-queued setter is parsed with the getter parser -> `DobotProtocolError` on empty response.

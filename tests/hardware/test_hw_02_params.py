@@ -11,8 +11,6 @@ Run:  pytest --dobot tests/hardware/test_hw_02_params.py
 
 import unittest
 
-import pytest
-
 from tests.hardware.base import HardwareTestCase
 
 
@@ -97,8 +95,6 @@ class TestJogParams(ParamTestCase):
         self.roundtrip(self.client.get_jog_common_params,
                        self.client.set_jog_common_params, (40.0, 30.0))
 
-    # Marked as "Does not work" in client.py -> the hardware test clarifies this. strict=False, unknown.
-    @pytest.mark.xfail(strict=False, reason="TODO in client.py: set_jog_joint_params may not work")
     def test_joint_params(self):
         """Jog joint parameters can be set and read back."""
         self.roundtrip(self.client.get_jog_joint_params,
@@ -106,7 +102,6 @@ class TestJogParams(ParamTestCase):
                        (40.0, 41.0, 42.0, 43.0, 30.0, 31.0, 32.0, 33.0),
                        set_args=lambda v: [list(v[:4]), list(v[4:])])
 
-    @pytest.mark.xfail(strict=False, reason="TODO in client.py: set_jog_coordinate_params may not work")
     def test_coordinate_params(self):
         """Jog coordinate parameters can be set and read back."""
         self.roundtrip(self.client.get_jog_coordinate_params,

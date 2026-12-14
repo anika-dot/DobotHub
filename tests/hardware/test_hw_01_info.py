@@ -7,9 +7,6 @@ Run:  pytest --dobot tests/hardware/test_hw_01_info.py
 
 import unittest
 
-import pytest
-
-from DobotHub.exceptions import DobotProtocolError
 from tests.hardware.base import HardwareTestCase
 
 
@@ -87,10 +84,9 @@ class TestStatus(HardwareTestCase):
         self.bot.clear_alarms()
         self.bot.check_alarms()
 
-    @pytest.mark.xfail(strict=True, raises=DobotProtocolError, reason="Parser ID 133 format '<B' * 2")
     def test_get_io_di(self):
-        """Reading the digital inputs works."""
-        self.client.get_io_di()
+        """Reading the digital inputs returns two values (address, level)."""
+        self.assertEqual(len(self.client.get_io_di()), 2)
 
     def test_handheld_teaching_state_is_bool(self):
         """The handheld teaching state is returned as bool."""

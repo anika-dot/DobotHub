@@ -223,7 +223,6 @@ class Client:
         request = Message([0xAA, 0xAA], 2, 70, False, False, [], direction='out')
         return self.send(request)
 
-    # TODO: Does not work - but is implemented according to spec. Bad documentation?
     def set_jog_joint_params(self, velocity, acceleration, queue=True):
         request = Message([0xAA, 0xAA], 2, 70, True, queue, velocity + acceleration, direction='out')
         return self.send(request)
@@ -232,7 +231,6 @@ class Client:
         request = Message([0xAA, 0xAA], 2, 71, False, False, [], direction='out')
         return self.send(request)
 
-    # TODO: Does not work - but is implemented according to spec. Bad documentation?
     def set_jog_coordinate_params(self, velocity, acceleration, queue=True):
         request = Message([0xAA, 0xAA], 2, 71, True, queue, velocity + acceleration, direction='out')
         return self.send(request)
@@ -241,7 +239,6 @@ class Client:
         request = Message([0xAA, 0xAA], 2, 72, False, False, [], direction='out')
         return self.send(request)
 
-    # TODO: Does not work - but is implemented according to spec. Bad documentation?
     def set_jog_common_params(self, velocity_ratio, acceleration_ratio, queue=True):
         request = Message([0xAA, 0xAA], 2, 72, True, queue, [velocity_ratio, acceleration_ratio], direction='out')
         return self.send(request)
@@ -421,8 +418,14 @@ class Client:
         pulses = round(speed * steps_per_circle / mm_per_circle)  # int32 pulses/s
         return self.set_extended_motor_velocity(index, enable, pulses, queue)
 
-    def get_color_sensor(self, index):
+    def get_color_sensor(self, port, version=1):
+        """
+        Added. Returns (r, g, b) of the color sensor on the given port; 1 = color detected.
+        version: 0 = sensor V1, 1 = sensor V2.
+        """
         request = Message([0xAA, 0xAA], 2, 137, False, False, [], direction='out')
+        # Not in the protocol PDF (says "Empty"); payload as in pydobotplus 0.1.2
+        request.raw_params = [port, 1, version]
         return self.send(request)
 
     def set_color_sensor(self, index, enable, port, version, queue=True):

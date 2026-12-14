@@ -17,7 +17,7 @@ import serial
 from DobotHub.client import READ_TIMEOUT, Client
 from DobotHub.exceptions import (DobotConnectionError, DobotError, DobotProtocolError,
                                  DobotTimeoutError)
-from DobotHub.types import GP4
+from DobotHub.types import GP2, GP4
 from tests.helpers import Frame, FakeSerial, floats, frame, uint64
 
 
@@ -92,6 +92,8 @@ REQUEST_CASES = [
     ("set_io_do", (2, 1), Frame(131, True, True, B(2, 1))),
     ("set_extended_motor_velocity", (0, True, 1000), Frame(135, True, True, list(struct.pack("<BBi", 0, 1, 1000)))),
     ("set_color_sensor", (0, 1, 1, 1), Frame(137, True, True, B(1, 1, 1))),
+    ("get_color_sensor", (GP2,), Frame(137, False, False, B(GP2, 1, 1))),      # port, 1, version
+    ("get_color_sensor", (GP2, 0), Frame(137, False, False, B(GP2, 1, 0))),
     ("set_ir_switch", (0, 1, GP4, 1), Frame(138, True, True, B(1, GP4, 1))),
     ("get_ir_switch", (GP4,), Frame(138, False, False, B(GP4))),
     # queue control
@@ -249,6 +251,20 @@ class TestResponses(ClientTestCase):
         self.assertEqual(self.client.get_alarms_state(), 0)
         self.fake.responses[20] = [0, 0, 0x02] + [0] * 13      # bit 17 = alarm code 0x11
         self.assertEqual(self.client.get_alarms_state(), 1 << 17)
+
+    def test_get_color_sensor(self):
+        """
+        Tests that get_color_sensor() returns (r, g, b).
+        """
+        self.fake.responses[137] = [10, 20, 30]
+        self.assertEqual(self.client.get_color_sensor(GP2), (10, 20, 30))
+
+    def test_get_io_di(self):
+        """
+        Tests that get_io_di() returns (address, level).
+        """
+        self.fake.responses[133] = [4, 1]
+        self.assertEqual(self.client.get_io_di(), (4, 1))
 
     def test_get_sliding_rail_status(self):
         """
@@ -414,13 +430,14 @@ class TestKnownBugs(ClientTestCase):
         """
         self.client.set_point_to_point_sliding_rail_po_command(50, 1, 1)
 
-    @pytest.mark.xfail(strict=True, raises=DobotProtocolError, reason="Parser ID 137 format '<B' * 3")
-    def test_get_color_sensor(self):
+    @pytest.mark.xfail(strict=True, raises=struct.error,
+                       reason="Parser IDs 155/156 expect 4 values, methods pass 5 (incl. use_dhcp)")
+    def test_set_wifi_gateway_and_dns(self):
         """
-        get_color_sensor() returns (r, g, b).
+        set_wifi_gateway() and set_wifi_dns() can be sent.
         """
-        self.fake.responses[137] = [10, 20, 30]
-        self.assertEqual(self.client.get_color_sensor(0), (10, 20, 30))
+        self.client.set_wifi_gateway(0, 0, 192, 168, 1, 1)
+        self.client.set_wifi_dns(0, 0, 8, 8, 8, 8)
 
     @pytest.mark.xfail(strict=True, raises=DobotProtocolError,
                        reason="Response to a non-queued setter (rw=1, queued=0) is read with the getter parser; "

@@ -49,6 +49,9 @@ DobotHub/
 | Conveyor belt | stepper 1 (`index=0`) |
 | Sliding rail kit | rail port on the base; enable with `rail_enable()` (`version=0` for kit V1, `1` for V2) |
 
+If `get_color()` returns `(1, 0, 0)` for every color, even without an object, check that the color sensor is plugged
+into the socket labelled GP2 on the Dobot. The sensor LED is also on in the wrong socket.
+
 ## 📖 Usage
 ### 1. Install the repository
 Install the package directly from GitHub using `pip`:
@@ -161,6 +164,16 @@ bot.rail_jog(0)                            # stop
 
 bot.rail_disable()
 bot.close()
+```
+
+### Example: color sensor
+```python
+from DobotHub.dobot import Dobot
+
+bot = Dobot()
+bot.color_enable()                         # sensor on GP2 (default)
+print(bot.get_color())                     # (r, g, b), e.g. (1, 0, 0) = red, (0, 0, 0) = no color detected
+bot.color_enable(enable=False)
 ```
 
 ### Without installation

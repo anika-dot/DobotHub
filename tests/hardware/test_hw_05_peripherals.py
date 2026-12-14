@@ -16,7 +16,6 @@ import unittest
 
 import pytest
 
-from DobotHub.exceptions import DobotProtocolError
 from tests.hardware.base import HardwareTestCase
 
 
@@ -112,7 +111,6 @@ class TestColorSensor(HardwareTestCase):
         """Disables the color sensor."""
         cls.bot.color_enable(enable=False)
 
-    @pytest.mark.xfail(strict=True, raises=DobotProtocolError, reason="Parser ID 137 format '<B' * 3")
     def test_get_color(self):
         """get_color() returns three values (r, g, b)."""
         color = self.bot.get_color()
