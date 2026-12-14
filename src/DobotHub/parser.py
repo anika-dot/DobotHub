@@ -26,7 +26,8 @@ parsers = {
     0: [lambda x: ''.join(map(chr, x)), None, None, lambda x: list(x[0].encode('ascii')) + [0x00]],
     1: [lambda x: ''.join(map(chr, x)), None, None, lambda x: list(x[0].encode('ascii')) + [0x00]],
     2: [lambda x: x[0:3], None, None, None],
-    3: [lambda x: struct.unpack('<B', bytearray(x))[0], None, None, lambda x: list(struct.pack('<BB', *x))],
+    # 3: sliding rail (isWithL, version); slot 2 added so set_sliding_rail_status() can be queued
+    3: [lambda x: struct.unpack('<B', bytearray(x))[0], None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<BB', *x))],
     4: [lambda x: struct.unpack('<L', bytearray(x))[0], None, None, None],
     5: [lambda x: struct.unpack('<' + 'L' * 3, bytearray(x)), None, None, None],
     # Real-time pose

@@ -111,6 +111,41 @@ def distance_to_line(p, a, b):
     return sum(c * c for c in cross) ** 0.5 / sum(c * c for c in ab) ** 0.5
 
 
+class TestSafeMove(MotionTestCase):
+    """safe_move(): up, horizontal at safe height, down."""
+
+    SAFE_Z = 100.0   # must be reachable above SAFE_POINT and SAFE_POINT_2
+
+    def test_reaches_target(self):
+        """safe_move() ends at the target point."""
+        self.bot.safe_move(*SAFE_POINT_2, safe_z=self.SAFE_Z)
+        self.assertPositionAlmostEqual(self.position(), SAFE_POINT_2)
+
+    def test_travels_at_safe_height(self):
+        """While away from start and target (x, y), the arm stays at the safe height."""
+        start, target = SAFE_POINT, SAFE_POINT_2
+        self.bot.safe_move(*target, safe_z=self.SAFE_Z, wait=False)
+        samples = []
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            p = self.position()
+            samples.append(p)
+            if all(abs(a - e) < POSITION_TOLERANCE for a, e in zip(p[:3], target[:3])):
+                break
+            time.sleep(0.05)
+        self.bot.wait()
+
+        def away(p, point):
+            """True if p is more than 2 mm from point in x/y."""
+            return abs(p.x - point[0]) > 2 or abs(p.y - point[1]) > 2
+
+        travel = [p for p in samples if away(p, start) and away(p, target)]
+        self.assertTrue(travel, "no samples recorded during the horizontal move")
+        for p in travel:
+            self.assertAlmostEqual(p.z, self.SAFE_Z, delta=POSITION_TOLERANCE,
+                                   msg=f"z = {p.z:.1f} at x = {p.x:.1f}, y = {p.y:.1f}")
+
+
 class TestRelativeMotion(MotionTestCase):
     """Relative point-to-point motion: offsets in mm from the current position."""
 

@@ -22,9 +22,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `dobot.py`: `get_alarm_codes()` returns the active alarm codes as a list (e.g. `[0x11, 0x40]`).
 - `dobot.py`: `Dobot()` without port detects it with `find_port()`.
 - `tests/unit/test_exceptions.py`: default messages, inheritance and attributes of the exceptions.
+- `dobot.py`: sliding rail kit API: `rail_enable()`, `rail_disable()`, `rail_enabled()`, `get_rail_pose()`, `rail_speed()`, `rail_move_to()`, `rail_move_relative()`, `rail_jog()`, `move_with_rail()`.
+- `client.py`: `get_sliding_rail_status()` (ID 3 getter).
+- `dobot.py`: `safe_move()` moves up to a safe height, across and down (three linear moves); default height in `Dobot.safe_z` (100 mm). `JUMP_XYZ` only lifts relative to start/target and cannot use a fixed height.
+- `tests/hardware/test_hw_06_rail.py` and pytest marker `rail` for the sliding rail kit.
 
 ### Changed
 - `client.py`: `get_ir_switch()` takes `port` instead of `index` and sends it as payload.
+- `dobot.py`: `wait()` raises `DobotTimeoutError` after `wait_timeout` (default 10 s) without progress (queue index, arm or rail position); before, it hung forever on a stuck queue (e.g. alarm). Optional `timeout` parameter.
+- `client.py` / `parser.py`: `set_sliding_rail_status()` is queued by default (`version` defaults to 0); ID 3 got a queued response parser, avoids the empty-response bug of non-queued setters.
 - Code comments and docstrings translated to English.
 - `client.py`: serial port opened with a 2 s read timeout (`READ_TIMEOUT`); before, a missing response blocked forever.
 - `client.py`: opening the port, sending on a closed connection and a lost connection raise `DobotConnectionError` instead of `serial.SerialException`.
@@ -43,9 +49,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `dobot.py`: `slide_to_relative()` used 6 (`MOVJ_INC`, joint increments in degrees); now `MOVL_INC` (offset in mm on a straight line).
 - `client.py`: invalid or missing response raised `AttributeError` (`'NoneType' has no attribute 'params'`); now a `DobotError`.
 - `client.py`: `send()` releases the lock if parsing fails (`with self.lock:`); before, all further calls blocked.
+- `dobot.py`: `wait()` raised `DobotTimeoutError` during `home()` although the robot was moving (the Dobot reports no position change while homing, seen on hardware with the rail); new `home_timeout` (120 s) applies until homing is finished.
 - `dobot.py`: `wait()` looped forever on an idle queue (compared with `>` against the current index); now queues `wait(0)` as marker and polls until it is reached.
 - `parser.py`: getters for IDs 61-63 (laser, suction cup, gripper state) checked `x[1] == 2`, now `== 1`; `get_end_effector_gripper()` reported grip off after `gripper_close()`.
 - `parser.py` / `client.py`: ID 135 (`set_extended_motor_velocity()`) sends speed as int32 instead of float, as in the official Dobot DLL (protocol PDF says float); conveyor did not move.
+- `dobot.py`: `rail_jog()` uses joint jog mode (1) instead of Cartesian (0); in Cartesian mode the rail did not move and the queued jog blocked the queue, so the next `wait()` hung (verified on hardware).
+- `client.py`: `set_sliding_rail_status()` ignored `enable` and `version` and sent an empty payload -> `struct.error`; rail could not be enabled.
 - `tests/hardware/test_hw_03_motion.py`: jog test waits until the arm has finished decelerating instead of a fixed 0.3 s (arm kept moving ~1 mm after the stop command).
 
 ### Removed
