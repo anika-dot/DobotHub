@@ -77,8 +77,19 @@ class Client:
         request = Message([0xAA, 0xAA], 2, 2, False, False, [], direction='out')
         return self.send(request)
 
-    def set_sliding_rail_status(self, enable, version):
-        request = Message([0xAA, 0xAA], 2, 3, True, False, [], direction='out')
+    def get_sliding_rail_status(self):
+        """
+        Added. Returns 1 if the sliding rail is enabled, otherwise 0.
+        """
+        request = Message([0xAA, 0xAA], 2, 3, False, False, [], direction='out')
+        return self.send(request)
+
+    def set_sliding_rail_status(self, enable, version=0, queue=True):
+        """
+        Added. Enable or disable the sliding rail. version: 0 = rail kit V1, 1 = rail kit V2.
+        Sends the params (before: empty payload -> struct.error) and is queued by default.
+        """
+        request = Message([0xAA, 0xAA], 2, 3, True, queue, [int(enable), version], direction='out')
         return self.send(request)
 
     # Time in milliseconds since start

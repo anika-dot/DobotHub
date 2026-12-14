@@ -34,6 +34,15 @@ REQUEST_CASES = [
     ("get_device_version", (), Frame(2, False, False, [])),
     ("get_device_time", (), Frame(4, False, False, [])),
     ("get_device_id", (), Frame(5, False, False, [])),
+    # sliding rail
+    ("get_sliding_rail_status", (), Frame(3, False, False, [])),
+    ("set_sliding_rail_status", (True,), Frame(3, True, True, B(1, 0))),
+    ("set_sliding_rail_status", (False, 1), Frame(3, True, True, B(0, 1))),
+    ("get_sliding_rail_pose", (), Frame(13, False, False, [])),
+    ("set_sliding_rail_jog_params", (50, 60), Frame(74, True, True, floats(50, 60))),
+    ("set_point_to_point_sliding_rail_params", (50, 60), Frame(85, True, True, floats(50, 60))),
+    ("set_point_to_point_sliding_rail_command", (1, 200, 0, 50, 0, 100),
+     Frame(86, True, True, list(struct.pack("<Bfffff", 1, 200, 0, 50, 0, 100)))),
     # pose
     ("get_pose", (), Frame(10, False, False, [])),
     ("reset_pose", (1, 10.0, 20.0), Frame(11, True, False, list(struct.pack("<Bff", 1, 10, 20)))),
@@ -227,6 +236,27 @@ class TestResponses(ClientTestCase):
         """
         self.fake.responses[30] = floats(200, 0, 50, 0)
         self.assertEqual(self.client.get_homing_paramaters(), (200, 0, 50, 0))
+
+    def test_get_sliding_rail_status(self):
+        """
+        Tests that get_sliding_rail_status() returns the enabled flag.
+        """
+        self.fake.responses[3] = [1]
+        self.assertEqual(self.client.get_sliding_rail_status(), 1)
+
+    def test_set_sliding_rail_status_returns_queue_index(self):
+        """
+        Tests that set_sliding_rail_status() is queued and returns the queue index.
+        """
+        self.fake.queue_index = 5
+        self.assertEqual(self.client.set_sliding_rail_status(True), 5)
+
+    def test_get_sliding_rail_pose(self):
+        """
+        Tests that get_sliding_rail_pose() returns the rail position in mm.
+        """
+        self.fake.responses[13] = floats(150.5)
+        self.assertEqual(self.client.get_sliding_rail_pose(), 150.5)
 
 
 class TestConveyorConversion(ClientTestCase):
