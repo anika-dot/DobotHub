@@ -162,12 +162,18 @@ class Client:
         request = Message([0xAA, 0xAA], 2, 31, True, True, [0x00], direction='out')
         return self.send(request)
 
-    # TODO: Reference is wrong here, arm does not send the said value
     def get_auto_leveling(self):
+        """
+        Get the result (accuracy) of the last automatic leveling as a float.
+        Added. Parser fixed: the Dobot sends only one float, not (enable, accuracy).
+        """
         request = Message([0xAA, 0xAA], 2, 32, False, False, [], direction='out')
         return self.send(request)
 
     def set_auto_leveling(self, enable, accuracy, queue=True):
+        """
+        Start (enable=1) automatic leveling with the given accuracy.
+        """
         request = Message([0xAA, 0xAA], 2, 32, True, queue, [enable, accuracy], direction='out')
         return self.send(request)
 
@@ -196,6 +202,10 @@ class Client:
         return self.send(request)
 
     def set_end_effector_params(self, bias_x, bias_y, bias_z):
+        """
+        Set the end effector offsets (x, y, z) in mm.
+        Added. Parser fixed: sends 3 floats instead of 4.
+        """
         request = Message([0xAA, 0xAA], 2, 60, True, False, [bias_x, bias_y, bias_z], direction='out')
         return self.send(request)
 
@@ -507,18 +517,24 @@ class Client:
         request = Message([0xAA, 0xAA], 2, 155, False, False, [], direction='out')
         return self.send(request)
 
-    # 192.168.1.1 = a.b.c.d
-    def set_wifi_gateway(self, index, use_dhcp, a, b, c, d):
-        request = Message([0xAA, 0xAA], 2, 155, True, False, [use_dhcp, a, b, c, d], direction='out')
+    def set_wifi_gateway(self, index, a, b, c, d):
+        """
+        Set the WiFi gateway a.b.c.d (e.g. 192.168.1.1). index is unused.
+        Added. use_dhcp removed: the protocol only sends the 4 address bytes (struct.error before).
+        """
+        request = Message([0xAA, 0xAA], 2, 155, True, False, [a, b, c, d], direction='out')
         return self.send(request)
 
     def get_wifi_dns(self):
         request = Message([0xAA, 0xAA], 2, 156, False, False, [], direction='out')
         return self.send(request)
 
-    # 192.168.1.1 = a.b.c.d
-    def set_wifi_dns(self, index, use_dhcp, a, b, c, d):
-        request = Message([0xAA, 0xAA], 2, 156, True, False, [use_dhcp, a, b, c, d], direction='out')
+    def set_wifi_dns(self, index, a, b, c, d):
+        """
+        Set the WiFi DNS server a.b.c.d (e.g. 8.8.8.8). index is unused.
+        Added. use_dhcp removed: the protocol only sends the 4 address bytes (struct.error before).
+        """
+        request = Message([0xAA, 0xAA], 2, 156, True, False, [a, b, c, d], direction='out')
         return self.send(request)
 
     def get_wifi_connect_status(self):
