@@ -21,6 +21,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `dobot.py`: `check_alarms()` raises `DobotAlarmError` with the active alarm codes.
 - `dobot.py`: `get_alarm_codes()` returns the active alarm codes as a list (e.g. `[0x11, 0x40]`).
 - `dobot.py`: `Dobot()` without port detects it with `find_port()`.
+- `exceptions.py`: `DobotPositionError` (attributes `expected`, `actual`) when the arm stops away from the expected position without an alarm.
+- `dobot.py`: `follow_path()` and `follow_path_relative()` check the end position with `wait=True` and raise `DobotPositionError` if the arm is more than `path_tolerance` (2 mm) away; before, an unfinished path went unnoticed (see Known issues).
 - `tests/unit/test_exceptions.py`: default messages, inheritance and attributes of the exceptions.
 - `dobot.py`: sliding rail kit API: `rail_enable()`, `rail_disable()`, `rail_enabled()`, `get_rail_pose()`, `rail_speed()`, `rail_move_to()`, `rail_move_relative()`, `rail_jog()`, `move_with_rail()`.
 - `client.py`: `get_sliding_rail_status()` (ID 3 getter).
@@ -79,7 +81,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `tests/test_protocol.py` (empty, replaced by `tests/unit/`).
 
 ### Known issues
-- `dobot.py`: `follow_path_relative()` did not reach the end of the path (no alarm, no error) in one hardware session, until the Dobot was switched off and on; seen after an aborted rail test without a rail, cause unknown. `follow_path()` uses the same commands and may be affected too.
+- `dobot.py`: `follow_path_relative()` did not reach the end of the path (no alarm, no error) in one hardware session, until the Dobot was switched off and on; seen after an aborted rail test without a rail, cause unknown. `follow_path()` uses the same commands and may be affected too. Both now raise `DobotPositionError` in this case.
 
 Found by the test suite, marked as `xfail(strict=True)` until fixed:
 - `parser.py`: ID 89 expects 6 values, `set_point_to_point_sliding_rail_po_command()` passes 3.
