@@ -837,6 +837,120 @@ class TestDigitalInput(DobotTestCase):
         self.client.set_io_multiplexing.assert_not_called()
 
 
+class TestInputValidation(DobotTestCase):
+    """Invalid arguments raise DobotValueError before anything is sent to the Dobot."""
+
+    BAD_NUMBERS = ("1", None, True, float("nan"), float("inf"), [1])
+
+    def assertRejected(self, func, *args, **kwargs):
+        """func(*args, **kwargs) raises DobotValueError (also a ValueError) and sends nothing."""
+        self.client.reset_mock()
+        with self.assertRaises(DobotValueError) as ctx:
+            func(*args, **kwargs)
+        self.assertIsInstance(ctx.exception, ValueError)
+        sent = [c for c in self.client.method_calls if not c[0].startswith("get_")]
+        self.assertEqual(sent, [], f"commands sent despite invalid argument: {sent}")
+        return ctx.exception
+
+    def test_coordinates_must_be_numbers(self):
+        """move_to, slide_to, the relative moves, safe_move and set_home reject non-numbers."""
+        funcs = (self.bot.move_to, self.bot.slide_to, self.bot.move_to_relative,
+                 self.bot.slide_to_relative, self.bot.safe_move, self.bot.set_home)
+        for func in funcs:
+            for bad in self.BAD_NUMBERS:
+                with self.subTest(func=func.__name__, value=bad):
+                    error = self.assertRejected(func, 200, bad, 50, 0)
+                    self.assertIn("y", str(error))
+
+    def test_valid_numbers_are_accepted(self):
+        """int and float are accepted."""
+        self.bot.move_to(200, 0.5, 50, 0, wait=False)
+        self.client.set_point_to_point_command.assert_called_once_with(MODE_PTP.MOVJ_XYZ, 200, 0.5, 50, 0)
+
+    def test_safe_z_must_be_number(self):
+        """safe_move() rejects a safe_z that is not a number."""
+        self.assertRejected(self.bot.safe_move, 200, 0, 50, 0, safe_z="high")
+
+    def test_mode_must_be_mode_ptp(self):
+        """move_to() and move_with_rail() reject modes outside MODE_PTP (0-9)."""
+        for bad in (-1, 10, "MOVJ", None, True):
+            with self.subTest(mode=bad):
+                self.assertRejected(self.bot.move_to, 200, 0, 50, 0, mode=bad)
+                self.assertRejected(self.bot.move_with_rail, 200, 0, 50, 0, 100, mode=bad)
+        self.bot.move_to(200, 0, 50, 0, mode=9, wait=False)    # plain int of a MODE_PTP value is fine
+
+    def test_speed_range(self):
+        """speed() accepts (0, 100] and rejects everything else."""
+        for bad in (0, -10, 101, "50", None):
+            with self.subTest(value=bad):
+                self.assertRejected(self.bot.speed, bad, 50)
+                self.assertRejected(self.bot.speed, 50, bad)
+        self.bot.speed(100, 0.5)
+
+    def test_rail_arguments(self):
+        """Rail functions reject invalid version, speed, position, distance and direction."""
+        self.assertRejected(self.bot.rail_enable, version=2)
+        self.assertRejected(self.bot.rail_speed, 0, 50)
+        self.assertRejected(self.bot.rail_speed, 50, -1)
+        self.assertRejected(self.bot.rail_move_to, "300")
+        self.assertRejected(self.bot.rail_move_relative, None)
+        self.assertRejected(self.bot.move_with_rail, 200, 0, 50, 0, "rail")
+        self.assertRejected(self.bot.rail_jog, "+")
+
+    def test_sensor_ports(self):
+        """IR and color functions reject ports other than GP1, GP2, GP4, GP5."""
+        for bad in (4, -1, "GP4", None, True):
+            with self.subTest(port=bad):
+                self.assertRejected(self.bot.ir_enable, bad)
+                self.assertRejected(self.bot.get_ir, bad)
+                self.assertRejected(self.bot.wait_for_object, bad)
+                self.assertRejected(self.bot.color_enable, bad)
+                self.assertRejected(self.bot.get_color, bad)
+        error = self.assertRejected(self.bot.get_ir, 7)
+        self.assertIn("GP1, GP2, GP4 or GP5", str(error))
+
+    def test_wait_for_object_timeout(self):
+        """wait_for_object() rejects a negative or non-number timeout."""
+        self.assertRejected(self.bot.wait_for_object, timeout=-1)
+        self.assertRejected(self.bot.wait_for_object, timeout="5")
+
+    def test_conveyor_arguments(self):
+        """Conveyor functions reject invalid speed, distance and index."""
+        self.assertRejected(self.bot.conveyor, "fast")
+        self.assertRejected(self.bot.conveyor, 30, index=2)
+        self.assertRejected(self.bot.conveyor_stop, index=-1)
+        self.assertRejected(self.bot.conveyor_distance, "10")
+        self.assertRejected(self.bot.conveyor_distance, 10, speed=None)
+
+    def test_effector_delay(self):
+        """Gripper and suction cup reject a negative or non-integer delay."""
+        for func in (self.bot.gripper_open, self.bot.gripper_close, self.bot.suction_on, self.bot.suction_off):
+            for bad in (-1, 0.5, "500", True):
+                with self.subTest(func=func.__name__, delay=bad):
+                    with self.assertRaises(DobotValueError):
+                        func(delay=bad)
+
+    def test_jog_direction(self):
+        """jog() rejects a direction that is not a number."""
+        self.assertRejected(self.bot.jog, "x", "+")
+
+    def test_path_points(self):
+        """follow_path() and follow_path_relative() reject invalid paths before stopping the queue."""
+        bad_paths = (None, 5, [(200, 0)], [(200, 0, "50")], ["abc"], [(200, 0, 50), None])
+        for func in (self.bot.follow_path, self.bot.follow_path_relative):
+            for bad in bad_paths:
+                with self.subTest(func=func.__name__, path=bad):
+                    self.assertRejected(func, bad, wait=False)
+        error = self.assertRejected(self.bot.follow_path, [(200, 0, 50), (210, None, 50)], wait=False)
+        self.assertIn("path point 1", str(error))
+
+    def test_path_accepts_tuples_and_lists(self):
+        """Points may be tuples or lists; a generator is accepted as path."""
+        self.bot.follow_path(((p, 0, 50) for p in (200, 210)), wait=False)
+        self.bot.follow_path([[200, 0, 50, 0]], wait=False)       # extra values (r) are ignored
+        self.assertEqual(self.client.set_continous_trajectory_command.call_count, 3)
+
+
 class TestClose(DobotTestCase):
     """Shutdown."""
 
