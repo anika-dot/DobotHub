@@ -23,6 +23,8 @@ robot.get_alarms()
 
 '''
 
+from math import isfinite
+from numbers import Real
 from time import sleep, time
 from serial.tools import list_ports
 
@@ -49,6 +51,67 @@ def find_port():
 def _distance(a, b):
     """Added. Euclidean distance between two points of equal length."""
     return sum((p - q) ** 2 for p, q in zip(a, b)) ** 0.5
+
+
+# ----- Input validation (Added) -----
+# Invalid arguments raise DobotValueError before anything is sent to the Dobot.
+_PORTS = {GP1: "GP1", GP2: "GP2", GP4: "GP4", GP5: "GP5"}
+
+
+def _number(name, value):
+    """Added. Return value if it is a finite real number (not bool), else raise DobotValueError."""
+    if isinstance(value, bool) or not isinstance(value, Real) or not isfinite(value):
+        raise DobotValueError(f"Invalid {name} {value!r}: must be a number.")
+    return value
+
+
+def _numbers(**values):
+    """Added. Check several numbers given as name=value."""
+    for name, value in values.items():
+        _number(name, value)
+
+
+def _positive(name, value, maximum=None):
+    """Added. Return value if it is a number > 0 (and <= maximum), else raise DobotValueError."""
+    _number(name, value)
+    if value <= 0 or (maximum is not None and value > maximum):
+        limit = f"between 0 and {maximum}" if maximum is not None else "greater than 0"
+        raise DobotValueError(f"Invalid {name} {value!r}: must be {limit}.")
+    return value
+
+
+def _choice(name, value, allowed):
+    """Added. Return value if it is one of allowed (bool is not accepted), else raise DobotValueError."""
+    if isinstance(value, bool) or value not in allowed:
+        raise DobotValueError(f"Invalid {name} {value!r}: use one of {', '.join(map(str, allowed))}.")
+    return value
+
+
+def _mode(mode):
+    """Added. Return mode if it is a MODE_PTP value (0-9), else raise DobotValueError."""
+    return _choice("mode", mode, [int(m) for m in MODE_PTP])
+
+
+def _port(port):
+    """Added. Return port if it is a sensor port (GP1, GP2, GP4, GP5), else raise DobotValueError."""
+    if isinstance(port, bool) or port not in _PORTS:
+        raise DobotValueError(f"Invalid port {port!r}: use GP1, GP2, GP4 or GP5 from DobotHub.types.")
+    return port
+
+
+def _path(path, absolute):
+    """Added. Check that path is a list of (x, y, z) points with numbers."""
+    try:
+        points = list(path)
+    except TypeError:
+        raise DobotValueError(f"Invalid path {path!r}: must be a list of (x, y, z) points.") from None
+    for i, point in enumerate(points):
+        if isinstance(point, (str, bytes)) or not hasattr(point, "__len__") or len(point) < 3:
+            raise DobotValueError(f"Invalid path point {i}: {point!r}, expected (x, y, z).")
+        names = ("x", "y", "z") if absolute else ("dx", "dy", "dz")
+        for name, value in zip(names, point[:3]):
+            _number(f"{name} of path point {i}", value)
+    return points
 
 
 def _check_eio(address):
@@ -120,6 +183,7 @@ class Dobot:
         """
         Set the given position as the home position.
         """
+        _numbers(x=x, y=y, z=z, r=r)
         self.client.set_homing_parameters(x, y, z, r)
     
 # ----- Movement -----
@@ -130,7 +194,8 @@ class Dobot:
         Move to the absolute position (x, y, z, r) with joint interpolation (fast, curved path).
         mode: any MODE_PTP value for special cases.
         """
-        self.client.set_point_to_point_command(mode, x, y, z, r)
+        _numbers(x=x, y=y, z=z, r=r)
+        self.client.set_point_to_point_command(_mode(mode), x, y, z, r)
         if wait:
             self.wait()
 
@@ -138,6 +203,7 @@ class Dobot:
         """
         Move to the absolute position (x, y, z, r) on a straight line.
         """
+        _numbers(x=x, y=y, z=z, r=r)
         self.client.set_point_to_point_command(MODE_PTP.MOVL_XYZ, x, y, z, r)
         if wait:
             self.wait()
@@ -146,6 +212,7 @@ class Dobot:
         """
         Move by the offset (x, y, z, r) from the current position with joint interpolation.
         """
+        _numbers(x=x, y=y, z=z, r=r)
         self.client.set_point_to_point_command(MODE_PTP.MOVJ_XYZ_INC, x, y, z, r)
         if wait:
             self.wait()
@@ -154,6 +221,7 @@ class Dobot:
         """
         Move by the offset (x, y, z, r) from the current position on a straight line.
         """
+        _numbers(x=x, y=y, z=z, r=r)
         self.client.set_point_to_point_command(MODE_PTP.MOVL_INC, x, y, z, r)
         if wait:
             self.wait()
@@ -165,6 +233,9 @@ class Dobot:
         Each part is only sent after the previous one succeeded, so the arm never lowers after an
         alarm. Therefore wait=False only skips waiting for the last part (down).
         """
+        _numbers(x=x, y=y, z=z, r=r)
+        if safe_z is not None:
+            _number("safe_z", safe_z)
         self.wait()                                   # current pose must be final
         x0, y0, z0, r0 = self.client.get_pose()[:4]
         height = max(self.safe_z if safe_z is None else safe_z, z0, z)
@@ -237,6 +308,7 @@ class Dobot:
         The points are absolute coordinates.
         Added. With wait=True, raises DobotPositionError if the arm stops away from the last point.
         """
+        path = _path(path, absolute=True)
         self.client.stop_queue()
         queue_index = None
         for point in path:
@@ -254,6 +326,7 @@ class Dobot:
         Added. With wait=True, raises DobotPositionError if the arm stops away from start + all offsets
         (start = position when called, so earlier motions must be finished).
         """
+        path = _path(path, absolute=False)
         start = tuple(self.client.get_pose()[:3]) if wait else None
         self.client.stop_queue()
         queue_index = None
@@ -294,7 +367,10 @@ class Dobot:
         """
         Set the movement speed and acceleration.
         velocity, acceleration: ratio in percent (common) and mm/s, mm/s² (coordinate)
+        Added. Raises DobotValueError unless both are numbers in (0, 100].
         """
+        _positive("velocity", velocity, 100)
+        _positive("acceleration", acceleration, 100)
         self.client.set_point_to_point_common_params(velocity, acceleration)
         self.client.set_point_to_point_coordinate_params(velocity, velocity, acceleration, acceleration)
 
@@ -373,6 +449,8 @@ class Dobot:
         """
         Wait for the pneumatic effectors to finish their action. Queue a pause so the next movement waits for it.
         """
+        if isinstance(delay, bool) or not isinstance(delay, int) or delay < 0:
+            raise DobotValueError(f"Invalid delay {delay!r}: must be an integer >= 0 (ms).")
         if delay > 0:
             self.client.wait(delay)
         if wait:
@@ -383,19 +461,22 @@ class Dobot:
         """
         Run the conveyor belt at the given speed in mm/s (negative = reverse).
         """
-        self.client.set_conveyor_speed(speed, index)
+        _number("conveyor speed", speed)
+        self.client.set_conveyor_speed(speed, _choice("index", index, (0, 1)))
 
     def conveyor_stop(self, index=0):
         """
         Stop the conveyor belt.
         """
-        self.client.set_conveyor_speed(0, index)
+        self.client.set_conveyor_speed(0, _choice("index", index, (0, 1)))
 
     def conveyor_distance(self, distance, speed=50, index=0):
         """
         Move the belt by a distance in mm. Blocks until done (host-side timing).
         Raises DobotValueError if speed is not positive (before: ZeroDivisionError).
         """
+        _number("distance", distance)
+        _number("conveyor speed", speed)
         if speed <= 0:
             raise DobotValueError(
                 f"Invalid conveyor speed {speed}: must be > 0 mm/s (use a negative distance to reverse).")
@@ -409,6 +490,7 @@ class Dobot:
         Added. Enable or disable the sliding rail. version: 0 = rail kit V1, 1 = rail kit V2.
         While enabled, home() also homes the rail.
         """
+        _choice("version", version, (0, 1))
         self.client.set_sliding_rail_status(enable, version)
         self._rail_on = bool(enable)
         if wait:
@@ -436,6 +518,8 @@ class Dobot:
         """
         Added. Set rail velocity (mm/s) and acceleration (mm/s²) for rail moves and rail jog.
         """
+        _positive("rail velocity", velocity)
+        _positive("rail acceleration", acceleration)
         self.client.set_point_to_point_sliding_rail_params(velocity, acceleration)
         self.client.set_sliding_rail_jog_params(velocity, acceleration)
 
@@ -444,6 +528,7 @@ class Dobot:
         Added. Move the rail to the absolute position in mm; the arm keeps its pose.
         Waits for queued commands first, so the current arm pose is final.
         """
+        _number("rail position", position)
         self.wait()
         self._rail_only(position, wait)
 
@@ -451,6 +536,7 @@ class Dobot:
         """
         Added. Move the rail by distance in mm (negative = backwards); the arm keeps its pose.
         """
+        _number("rail distance", distance)
         self.wait()
         self._rail_only(self.get_rail_pose() + distance, wait)
 
@@ -465,7 +551,8 @@ class Dobot:
         """
         Added. Move arm to (x, y, z, r) and rail to position rail (mm) in one PTP command.
         """
-        self.client.set_point_to_point_sliding_rail_command(mode, x, y, z, r, rail)
+        _numbers(x=x, y=y, z=z, r=r, rail=rail)
+        self.client.set_point_to_point_sliding_rail_command(_mode(mode), x, y, z, r, rail)
         if wait:
             self.wait()
 
@@ -475,6 +562,7 @@ class Dobot:
         Added. Jog the rail continuously. direction: +1 (forward), -1 (backward) or 0 to stop.
         Uses joint jog mode (1): in Cartesian mode (0) the rail does not move and the queue blocks.
         """
+        _number("direction", direction)
         cmd = self._RAIL_JOG[(direction > 0) - (direction < 0) + 1]
         self.client.set_jog_command(1, cmd)
 
@@ -483,18 +571,21 @@ class Dobot:
         """
         Enable or disable the IR sensor (light barrier) on the given port.
         """
-        self.client.set_ir_switch(0, int(enable), port, 1)  # version 1 = sensor V2
+        self.client.set_ir_switch(0, int(enable), _port(port), 1)  # version 1 = sensor V2
 
     def get_ir(self, port=GP4):
         """
         Returns True if the IR sensor (light barrier) on the given port detects an object.
         """
-        return self.client.get_ir_state(port)
+        return self.client.get_ir_state(_port(port))
 
     def wait_for_object(self, port=GP4, timeout=None):
         """
         Block until the light barrier detects an object. Returns False on timeout.
         """
+        _port(port)
+        if timeout is not None and _number("timeout", timeout) < 0:
+            raise DobotValueError(f"Invalid timeout {timeout!r}: must be >= 0 s or None.")
         start = time()
         while not self.get_ir(port):
             if timeout is not None and time() - start > timeout:
@@ -506,13 +597,13 @@ class Dobot:
     def color_enable(self, port=GP2, enable=True):
         """
         Enable or disable the color sensor on the given port."""
-        self.client.set_color_sensor(0, int(enable), port, 1)
+        self.client.set_color_sensor(0, int(enable), _port(port), 1)
 
     def get_color(self, port=GP2):
         """
         Returns (r, g, b) as detected by the color sensor on the given port, e.g. (1, 0, 0) = red.
         """
-        return self.client.get_color_sensor(port)
+        return self.client.get_color_sensor(_port(port))
 
 # ----- I/O -----
     IO_DI = 3    # IOFunctionDI in set_io_multiplexing()
@@ -544,6 +635,7 @@ class Dobot:
         """
         if axis not in self._JOG:
             raise DobotValueError(f"Unknown jog axis {axis!r}: use 'x', 'y', 'z' or 'r'.")
+        _number("direction", direction)
         pos, neg = self._JOG[axis]
         cmd = pos if direction > 0 else neg if direction < 0 else 0
         self.client.set_jog_command(0, cmd)
