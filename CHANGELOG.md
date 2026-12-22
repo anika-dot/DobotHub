@@ -34,6 +34,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - README: color sensor example and hint for the wrong socket (`get_color()` always returns `(1, 0, 0)`).
 
 ### Changed
+- `dobot.py`: arguments are checked before anything is sent; invalid values raise `DobotValueError` (coordinates and offsets not numbers, `mode` not a `MODE_PTP` value, sensor port not GP1/GP2/GP4/GP5, `speed()` outside (0, 100], path points not (x, y, z), conveyor `index` not 0/1, rail `version` not 0/1, negative `delay` or `timeout`). Before, they failed later with `struct.error`, `TypeError` or were sent to the Dobot.
 - `CLAUDE.md` / README: workflow with tests on the branch `testing` only (new section *Branches*).
 - `client.py`: `get_ir_switch()` takes `port` instead of `index` and sends it as payload.
 - `dobot.py`: `wait()` raises `DobotTimeoutError` after `wait_timeout` (default 10 s) without progress (queue index, arm or rail position); before, it hung forever on a stuck queue (e.g. alarm). Optional `timeout` parameter.
