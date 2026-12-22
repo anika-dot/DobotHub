@@ -9,7 +9,7 @@ DobotHub standardization of python library for usage of Dobot Magician and addit
 - Peripherals: conveyor belt (speed in mm/s, move by distance), IR sensor (light barrier), color sensor
 - Sliding rail kit: enable/disable, read position, speed, absolute/relative moves, jog, combined arm + rail moves
 - Alarm handling (`get_alarms()`, `get_alarm_codes()`, `clear_alarms()`, `check_alarms()`)
-- Error handling: every error is a `DobotError` with a clear message (connection, timeout, invalid response, alarm, invalid argument)
+- Error handling: every error is a `DobotError` with a clear message (connection, timeout, invalid response, alarm, position not reached, invalid argument)
 - `wait()` raises `DobotAlarmError` on an alarm and `DobotTimeoutError` after 10 s without progress instead of hanging
 - Test suite with unit tests (no hardware) and hardware tests
 
@@ -98,6 +98,7 @@ All errors raised by DobotHub are subclasses of `DobotError` (`DobotHub.exceptio
 | `DobotTimeoutError` | the Dobot does not respond within 2 s, the response is incomplete, or `wait()` sees no progress | |
 | `DobotProtocolError` | invalid response (wrong header, checksum, length or message ID) | `message_id` |
 | `DobotAlarmError` | an alarm is active during a command with `wait=True`, or in `wait()` / `check_alarms()` (codes also via `get_alarm_codes()`) | `alarms` (bitmask) |
+| `DobotPositionError` | `follow_path()` / `follow_path_relative()` with `wait=True`: the arm stops more than `path_tolerance` (2 mm) away from the end point without an alarm | `expected`, `actual` (x, y, z) |
 | `DobotValueError` | invalid argument, e.g. unknown jog axis (also a `ValueError`) | |
 
 ```python

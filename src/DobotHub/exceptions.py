@@ -6,6 +6,7 @@ DobotConnectionError    no Dobot found, port cannot be opened or connection lost
 DobotTimeoutError       Dobot does not respond or does not finish in time
 DobotProtocolError      invalid response (header, checksum, length, message ID)
 DobotAlarmError         Dobot is in an alarm state
+DobotPositionError      arm did not reach the expected end position (no alarm)
 DobotValueError         invalid argument passed to a Dobot function (also a ValueError)
 
 Every exception has a default message; the place that raises it can pass a more specific one.
@@ -52,6 +53,17 @@ class DobotAlarmError(DobotError):
 
     def __init__(self, message=None, alarms=None):
         self.alarms = alarms
+        super().__init__(message)
+
+
+class DobotPositionError(DobotError):
+    """Arm stopped away from the expected position; expected and actual are (x, y, z) in mm."""
+    default_message = ("The Dobot did not reach the expected position. "
+                       "Check that the arm is not blocked and restart the Dobot if it happens again.")
+
+    def __init__(self, message=None, expected=None, actual=None):
+        self.expected = expected
+        self.actual = actual
         super().__init__(message)
 
 

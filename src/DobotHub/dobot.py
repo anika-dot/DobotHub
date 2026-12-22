@@ -27,7 +27,8 @@ from time import sleep, time
 from serial.tools import list_ports
 
 from .client import Client
-from .exceptions import DobotAlarmError, DobotConnectionError, DobotTimeoutError, DobotValueError
+from .exceptions import (DobotAlarmError, DobotConnectionError, DobotPositionError,
+                         DobotTimeoutError, DobotValueError)
 from .types import Pose, Position, Joints, MODE_PTP, GP1, GP2, GP4, GP5
 
 
@@ -44,6 +45,12 @@ def find_port():
         "No Dobot found. Check the USB cable and that the Dobot is switched on, "
         "or pass the port explicitly, e.g. Dobot('COM5').")
 
+
+def _distance(a, b):
+    """Added. Euclidean distance between two points of equal length."""
+    return sum((p - q) ** 2 for p, q in zip(a, b)) ** 0.5
+
+
 class Dobot:
     """
     Dobot API with core functionality for the Dobot Magician robot.
@@ -54,6 +61,7 @@ class Dobot:
         self.safe_z = 100.0     # Added. default travel height in mm for safe_move()
         self.wait_timeout = 10.0  # Added. wait() raises after this many seconds without progress
         self.home_timeout = 120.0  # Added. same, while homing (the Dobot reports no motion then)
+        self.path_tolerance = 2.0  # Added. max. distance in mm between path end point and final position
         self._home_index = 0    # Added. queue index of the last homing command
         self._rail_on = False   # Added. rail position is only polled while the rail is enabled
 
@@ -220,6 +228,7 @@ class Dobot:
         """
         Move according to the given path, which is a list of points [(x1, y1, z1), (x2, y2, z2), ...].
         The points are absolute coordinates.
+        Added. With wait=True, raises DobotPositionError if the arm stops away from the last point.
         """
         self.client.stop_queue()
         queue_index = None
@@ -228,12 +237,17 @@ class Dobot:
         self.client.start_queue()
         if wait:
             self.wait(queue_index)
+            if path:
+                self._check_end_position(tuple(path[-1][:3]))
 
     def follow_path_relative(self, path, wait=True):
         """
         Move according to the given path, which is a list of points [(dx1, dy1, dz1), (dx2, dy2, dz2), ...].
         The points are relative coordinates.
+        Added. With wait=True, raises DobotPositionError if the arm stops away from start + all offsets
+        (start = position when called, so earlier motions must be finished).
         """
+        start = tuple(self.client.get_pose()[:3]) if wait else None
         self.client.stop_queue()
         queue_index = None
         for point in path:
@@ -241,6 +255,32 @@ class Dobot:
         self.client.start_queue()
         if wait:
             self.wait(queue_index)
+            target = tuple(s + sum(p[i] for p in path) for i, s in enumerate(start))
+            self._check_end_position(target)
+
+    def _check_end_position(self, target, poll=0.1, still_polls=5):
+        """
+        Added. Wait until the arm is at target (x, y, z) or stands still, else raise DobotPositionError.
+        The pose is polled because the queue index of a CP path can finish before the arm arrives.
+        """
+        last = position = None
+        still = 0
+        for _ in range(max(1, int(self.wait_timeout / poll))):
+            position = tuple(self.client.get_pose()[:3])
+            if _distance(position, target) <= self.path_tolerance:
+                return
+            still = still + 1 if last is not None and _distance(position, last) < 0.1 else 0
+            if still >= still_polls:          # standing still for still_polls * poll seconds
+                break
+            last = position
+            sleep(poll)
+        self._stop_on_alarm()                 # an alarm is the better explanation
+        raise DobotPositionError(
+            "The path did not reach its end point: expected "
+            f"({', '.join(f'{v:.1f}' for v in target)}), arm is at "
+            f"({', '.join(f'{v:.1f}' for v in position)}) without an alarm. "
+            "Check that the arm is not blocked; if it happens again, restart the Dobot.",
+            expected=target, actual=position)
 
 # ----- Speed -----
     def speed(self, velocity=100, acceleration=100):
