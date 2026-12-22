@@ -96,7 +96,7 @@ All errors raised by DobotHub are subclasses of `DobotError` (`DobotHub.exceptio
 | `DobotProtocolError` | invalid response (wrong header, checksum, length or message ID) | `message_id` |
 | `DobotAlarmError` | an alarm is active during a command with `wait=True`, or in `wait()` / `check_alarms()` (codes also via `get_alarm_codes()`) | `alarms` (bitmask) |
 | `DobotPositionError` | `follow_path()` / `follow_path_relative()` with `wait=True`: the arm stops more than `path_tolerance` (2 mm) away from the end point without an alarm | `expected`, `actual` (x, y, z) |
-| `DobotValueError` | invalid argument, e.g. unknown jog axis (also a `ValueError`) | |
+| `DobotValueError` | invalid argument, checked before anything is sent: coordinates that are not numbers, unknown `mode`, port or jog axis, `speed()` outside 1-100, invalid path points (also a `ValueError`) | |
 
 ```python
 from DobotHub.dobot import Dobot
