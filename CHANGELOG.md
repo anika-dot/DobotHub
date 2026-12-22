@@ -69,6 +69,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `dobot.py`: `rail_jog()` uses joint jog mode (1) instead of Cartesian (0); in Cartesian mode the rail did not move and the queued jog blocked the queue, so the next `wait()` hung (verified on hardware).
 - `client.py`: `set_sliding_rail_status()` ignored `enable` and `version` and sent an empty payload -> `struct.error`; rail could not be enabled.
 - `tests/hardware/test_hw_03_motion.py`: jog test waits until the arm has finished decelerating instead of a fixed 0.3 s (arm kept moving ~1 mm after the stop command).
+- `parser.py`: ID 60 (`set_end_effector_params()`) packs 3 floats instead of 4 -> `struct.error` before.
+- `client.py`: `set_wifi_gateway()` and `set_wifi_dns()` no longer take `use_dhcp`; the protocol only sends the 4 address bytes -> `struct.error` before.
+- `message.py`: empty response to a non-queued setter (rw=1, queued=0) returns `[]` instead of being parsed with the getter parser -> `DobotProtocolError` before, e.g. on `set_end_effector_params()` and `set_handheld_teaching_mode()`.
+- `parser.py`: ID 32 (`get_auto_leveling()`) reads one float (AutoLevelingResult, protocol table 40) instead of `(uint8, float)`.
 
 ### Removed
 - `tests/test_protocol.py` (empty, replaced by `tests/unit/`).
@@ -77,7 +81,4 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `dobot.py`: `follow_path_relative()` did not reach the end of the path (no alarm, no error) in one hardware session, until the Dobot was switched off and on; seen after an aborted rail test without a rail, cause unknown. `follow_path()` uses the same commands and may be affected too.
 
 Found by the test suite, marked as `xfail(strict=True)` until fixed:
-- `parser.py`: ID 60 packs 4 floats, `set_end_effector_params()` passes 3.
 - `parser.py`: ID 89 expects 6 values, `set_point_to_point_sliding_rail_po_command()` passes 3.
-- `client.py`: `set_wifi_gateway()` and `set_wifi_dns()` pass 5 values (incl. `use_dhcp`), parser IDs 155 and 156 expect 4 -> `struct.error`.
-- `message.py`: response to a non-queued setter is parsed with the getter parser -> `DobotProtocolError` on empty response.

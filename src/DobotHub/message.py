@@ -110,6 +110,9 @@ class Message:
             if self.rw == 0 and self.is_queued == 0:
                 parser = message_parsers[0]
             elif self.rw == 1 and self.is_queued == 0:
+                # Added. A non-queued setter gets an empty response (protocol), nothing to parse.
+                if not self.raw_params:
+                    return []
                 parser = message_parsers[0]
             elif self.rw == 1 and self.is_queued == 1:
                 parser = message_parsers[2]

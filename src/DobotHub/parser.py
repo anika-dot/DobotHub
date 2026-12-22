@@ -41,13 +41,14 @@ parsers = {
     # Homing function
     30: [lambda x: struct.unpack('<' + 'f' * 4, bytearray(x)), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<' + 'f' * 4, *x))],
     31: [None, None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<f', *x))],
-    32: [lambda x: struct.unpack('<Bf', bytearray(x)), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<Bf', *x))],
+    # 32: getter returns only the float AutoLevelingResult (protocol table 40), setter sends (enable, accuracy)
+    32: [lambda x: struct.unpack('<f', bytearray(x))[0], None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<Bf', *x))],
     # Handhold teaching
     40: [lambda x: x[0], None, None, lambda x: list(struct.pack('<B', *x))],
     41: [lambda x: x[0] == 1, None, None, lambda x: list(struct.pack('<B', *x))],
     42: [lambda x: x[0] == 1, None, None, None],
     # End effector
-    60: [lambda x: struct.unpack('<' + 'f' * 3, bytearray(x)), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<' + 'f' * 4, *x))],
+    60: [lambda x: struct.unpack('<' + 'f' * 3, bytearray(x)), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<' + 'f' * 3, *x))],
     # 61-63: (control enabled, laser/suction/grip on), both bytes 0/1 (was x[1] == 2, verified on hardware)
     61: [lambda x: (x[0] == 1, x[1] == 1), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<BB', *x))],
     62: [lambda x: (x[0] == 1, x[1] == 1), None, lambda x: struct.unpack('<Q', bytearray(x))[0], lambda x: list(struct.pack('<BB', *x))],
