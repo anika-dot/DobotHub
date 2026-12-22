@@ -283,7 +283,7 @@ pytest --dobot -m gripper      # only tests for the mounted tool / accessory
 | `tests/unit/` | parser, message, client (simulated serial port), Dobot API (mocked client), exceptions | no |
 | `tests/hardware/` | 01 info (read only) → 02 params → 03 motion → 04 effectors → 05 peripherals → 06 sliding rail | yes |
 
-Markers: `hardware`, `motion`, `gripper`, `suction`, `laser`, `conveyor`, `ir`, `color`, `rail`.
+Markers: `hardware`, `motion`, `gripper`, `suction`, `laser`, `conveyor`, `ir`, `color`, `rail`, `io` (changes the configuration of the EIO pin `DI_ADDRESS`).
 Safe positions for the motion tests are defined in `tests/hardware/base.py` (`SAFE_POINT`) – adapt them to your setup.
 Known bugs are marked with `xfail(strict=True)`: once a bug is fixed, the test reports `XPASS` and the marker can be removed.
 The list of known issues is kept in [CHANGELOG.md](CHANGELOG.md).

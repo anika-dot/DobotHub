@@ -12,7 +12,8 @@ from unittest.mock import call, patch
 
 from DobotHub.dobot import Dobot, find_port
 from DobotHub.exceptions import (DobotAlarmError, DobotConnectionError, DobotError,
-                                 DobotPositionError, DobotTimeoutError, DobotValueError)
+                                 DobotPositionError, DobotProtocolError, DobotTimeoutError,
+                                 DobotValueError)
 from DobotHub.types import GP2, GP4, MODE_PTP, Joints, Pose, Position
 
 
@@ -799,6 +800,41 @@ class TestSensors(DobotTestCase):
         self.client.get_color_sensor.assert_called_once_with(GP2)
         self.bot.get_color(GP4)
         self.client.get_color_sensor.assert_called_with(GP4)
+
+
+class TestDigitalInput(DobotTestCase):
+    """Digital inputs (EIO)."""
+
+    def test_io_di_enable(self):
+        """io_di_enable() sets the EIO multiplexing to digital input (3), not queued."""
+        self.bot.io_di_enable(14)
+        self.client.set_io_multiplexing.assert_called_once_with(14, 3, queue=False)
+
+    def test_get_io_di(self):
+        """get_io_di() sends the address and returns the level as bool."""
+        self.client.get_io_di.return_value = (14, 1)
+        self.assertTrue(self.bot.get_io_di(14))
+        self.client.get_io_di.assert_called_once_with(14)
+        self.client.get_io_di.return_value = (14, 0)
+        self.assertFalse(self.bot.get_io_di(14))
+
+    def test_get_io_di_wrong_address_in_response(self):
+        """A response for another address raises DobotProtocolError."""
+        self.client.get_io_di.return_value = (0, 1)
+        with self.assertRaises(DobotProtocolError) as ctx:
+            self.bot.get_io_di(14)
+        self.assertEqual(ctx.exception.message_id, 133)
+
+    def test_invalid_address(self):
+        """Addresses outside 1-20 or not int raise DobotValueError and send nothing."""
+        for address in (0, 21, -1, 1.5, "3", None, True):
+            with self.subTest(address=address):
+                with self.assertRaises(DobotValueError):
+                    self.bot.get_io_di(address)
+                with self.assertRaises(DobotValueError):
+                    self.bot.io_di_enable(address)
+        self.client.get_io_di.assert_not_called()
+        self.client.set_io_multiplexing.assert_not_called()
 
 
 class TestClose(DobotTestCase):

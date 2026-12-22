@@ -1,6 +1,6 @@
 """
 Hardware-tests for DobotHub.
-Step 5: peripherals (conveyor belt, IR sensor, color sensor).
+Step 5: peripherals (conveyor belt, IR sensor, color sensor, digital input).
 
 Default ports of the API: IR sensor on GP4, color sensor on GP2, conveyor on stepper 1 (index 0).
 Only test connected accessories, e.g.:
@@ -17,6 +17,9 @@ import unittest
 import pytest
 
 from tests.hardware.base import HardwareTestCase
+
+# EIO address for the digital input tests. Adjust to a pin that is free on your setup.
+DI_ADDRESS = 14
 
 
 @pytest.mark.conveyor
@@ -115,6 +118,20 @@ class TestColorSensor(HardwareTestCase):
         """get_color() returns three values (r, g, b)."""
         color = self.bot.get_color()
         self.assertEqual(len(color), 3)
+
+
+class TestDigitalInput(HardwareTestCase):
+    """Digital input (EIO). Reading does not change the pin configuration."""
+
+    def test_get_io_di_returns_bool(self):
+        """get_io_di() returns a bool; the Dobot answers for the requested address."""
+        self.assertIsInstance(self.bot.get_io_di(DI_ADDRESS), bool)
+
+    @pytest.mark.io
+    def test_io_di_enable_then_read(self):
+        """After io_di_enable(), the pin can be read (changes the pin configuration)."""
+        self.bot.io_di_enable(DI_ADDRESS)
+        self.assertIsInstance(self.bot.get_io_di(DI_ADDRESS), bool)
 
 
 if __name__ == "__main__":

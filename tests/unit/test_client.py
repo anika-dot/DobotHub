@@ -96,6 +96,9 @@ REQUEST_CASES = [
     ("get_color_sensor", (GP2, 0), Frame(137, False, False, B(GP2, 1, 0))),
     ("set_ir_switch", (0, 1, GP4, 1), Frame(138, True, True, B(1, GP4, 1))),
     ("get_ir_switch", (GP4,), Frame(138, False, False, B(GP4))),
+    ("get_io_di", (), Frame(133, False, False, [])),
+    ("get_io_di", (5,), Frame(133, False, False, B(5, 0))),                     # address, level
+    ("set_io_multiplexing", (5, 3, False), Frame(130, True, False, B(5, 3))),
     # queue control
     ("start_queue", (), Frame(240, True, False, [])),
     ("stop_queue", (), Frame(241, True, False, [])),
@@ -265,6 +268,7 @@ class TestResponses(ClientTestCase):
         """
         self.fake.responses[133] = [4, 1]
         self.assertEqual(self.client.get_io_di(), (4, 1))
+        self.assertEqual(self.client.get_io_di(4), (4, 1))
 
     def test_get_sliding_rail_status(self):
         """
