@@ -165,10 +165,10 @@ class TestPath(MotionTestCase):
     """Continuous path following."""
 
     def test_follow_path(self):
-        """follow_path() ends at the last point of an absolute path."""
+        """follow_path() ends at the last point of an absolute path (not the start point)."""
         x, y, z, _ = SAFE_POINT
-        path = [(x + 20, y, z), (x + 20, y + 20, z), (x, y + 20, z), (x, y, z)]
-        self.bot.follow_path(path)
+        path = [(x + 20, y, z), (x + 20, y + 20, z), (x, y + 20, z), (x + 10, y + 10, z)]
+        self.bot.follow_path(path)          # raises DobotPositionError if the end is not reached
         self.assertPositionAlmostEqual(self.position()[:3], path[-1])
 
     def test_follow_path_relative(self):

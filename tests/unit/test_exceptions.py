@@ -3,10 +3,11 @@
 import unittest
 
 from DobotHub.exceptions import (DobotAlarmError, DobotConnectionError, DobotError,
-                                 DobotProtocolError, DobotTimeoutError, DobotValueError)
+                                 DobotPositionError, DobotProtocolError, DobotTimeoutError,
+                                 DobotValueError)
 
 ALL = (DobotError, DobotConnectionError, DobotTimeoutError, DobotProtocolError,
-       DobotAlarmError, DobotValueError)
+       DobotAlarmError, DobotPositionError, DobotValueError)
 
 
 class TestExceptions(unittest.TestCase):
@@ -34,13 +35,17 @@ class TestExceptions(unittest.TestCase):
         self.assertEqual(str(DobotTimeoutError("No response after 2 s.")), "No response after 2 s.")
 
     def test_extra_attributes(self):
-        """port, message_id and alarms are stored; they default to None."""
+        """port, message_id, alarms, expected and actual are stored; they default to None."""
         self.assertEqual(DobotConnectionError(port="COM8").port, "COM8")
         self.assertEqual(DobotProtocolError(message_id=10).message_id, 10)
         self.assertEqual(DobotAlarmError(alarms=0x20000).alarms, 0x20000)
         self.assertIsNone(DobotConnectionError().port)
         self.assertIsNone(DobotProtocolError().message_id)
         self.assertIsNone(DobotAlarmError().alarms)
+        error = DobotPositionError(expected=(1, 2, 3), actual=(4, 5, 6))
+        self.assertEqual((error.expected, error.actual), ((1, 2, 3), (4, 5, 6)))
+        self.assertIsNone(DobotPositionError().expected)
+        self.assertIsNone(DobotPositionError().actual)
 
     def test_value_error_is_also_builtin_value_error(self):
         """DobotValueError can also be caught as ValueError."""

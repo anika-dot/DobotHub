@@ -12,7 +12,7 @@ from unittest.mock import call, patch
 
 from DobotHub.dobot import Dobot, find_port
 from DobotHub.exceptions import (DobotAlarmError, DobotConnectionError, DobotError,
-                                 DobotTimeoutError, DobotValueError)
+                                 DobotPositionError, DobotTimeoutError, DobotValueError)
 from DobotHub.types import GP2, GP4, MODE_PTP, Joints, Pose, Position
 
 
@@ -398,6 +398,7 @@ class TestMotion(WaitPatchedTestCase):
         """follow_path() queues one CP command per point and waits for the last one."""
         self.client.set_continous_trajectory_command.side_effect = [11, 12, 13]
         path = [(200, 0, 50), (210, 0, 50), (210, 10, 50)]
+        self.client.get_pose.return_value = (210, 10, 50, 0, 0, 0, 0, 0)
         self.bot.follow_path(path)
 
         self.client.stop_queue.assert_called_once_with()
@@ -411,6 +412,68 @@ class TestMotion(WaitPatchedTestCase):
         self.bot.follow_path_relative([(10, 0, 0)], wait=False)
         self.client.set_continous_trajectory_command.assert_called_once_with(0, 10, 0, 0, 50)
         self.wait.assert_not_called()
+        self.client.get_pose.assert_not_called()      # no end check without wait
+
+
+class TestPathEndCheck(WaitPatchedTestCase):
+    """follow_path() / follow_path_relative() check that the arm reached the end point."""
+
+    PATH = [(200, 0, 50), (220, 0, 50), (220, 20, 50)]
+
+    def pose(self, x, y, z):
+        """Returns a get_pose() result for the given position."""
+        return (x, y, z, 0, 0, 0, 0, 0)
+
+    def test_end_reached(self):
+        """No error if the arm is at the last point (within path_tolerance)."""
+        self.client.get_pose.return_value = self.pose(221, 20.5, 50)
+        self.bot.follow_path(self.PATH)
+
+    def test_end_reached_after_arm_still_moving(self):
+        """The pose is polled until the arm arrives (queue index can finish earlier)."""
+        self.client.get_pose.side_effect = [self.pose(220, 5, 50), self.pose(220, 12, 50),
+                                            self.pose(220, 20, 50)]
+        self.bot.follow_path(self.PATH)
+        self.assertEqual(self.client.get_pose.call_count, 3)
+
+    def test_end_not_reached_raises(self):
+        """Arm stands still away from the end point -> DobotPositionError with expected/actual."""
+        self.client.get_pose.return_value = self.pose(220, 0, 50)
+        with self.assertRaises(DobotPositionError) as ctx:
+            self.bot.follow_path(self.PATH)
+        self.assertEqual(ctx.exception.expected, (220, 20, 50))
+        self.assertEqual(ctx.exception.actual, (220, 0, 50))
+        self.assertIn("(220.0, 20.0, 50.0)", str(ctx.exception))
+
+    def test_alarm_wins_over_position_error(self):
+        """If an alarm is active, DobotAlarmError is raised instead of DobotPositionError."""
+        self.client.get_pose.return_value = self.pose(220, 0, 50)
+        self.client.get_alarms_state.return_value = 1 << 0x11
+        with self.assertRaises(DobotAlarmError):
+            self.bot.follow_path(self.PATH)
+
+    def test_tolerance_is_configurable(self):
+        """A larger path_tolerance accepts a larger distance."""
+        self.client.get_pose.return_value = self.pose(220, 15, 50)
+        self.bot.path_tolerance = 6.0
+        self.bot.follow_path(self.PATH)
+
+    def test_no_check_without_wait(self):
+        """wait=False skips the end check."""
+        self.bot.follow_path(self.PATH, wait=False)
+        self.client.get_pose.assert_not_called()
+
+    def test_relative_target_is_start_plus_offsets(self):
+        """follow_path_relative() expects start + sum of all offsets."""
+        self.client.get_pose.side_effect = itertools.repeat(self.pose(200, 0, 50))   # arm does not move
+        with self.assertRaises(DobotPositionError) as ctx:
+            self.bot.follow_path_relative([(10, 0, 0), (0, 10, 5)])
+        self.assertEqual(ctx.exception.expected, (210, 10, 55))
+
+    def test_relative_end_reached(self):
+        """follow_path_relative() passes if the arm is at start + offsets."""
+        self.client.get_pose.side_effect = [self.pose(200, 0, 50), self.pose(210, 10, 50)]
+        self.bot.follow_path_relative([(10, 0, 0), (0, 10, 0)])
 
     def test_jog_mapping(self):
         """jog() maps axis and direction to the correct jog command."""
