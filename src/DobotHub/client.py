@@ -410,8 +410,14 @@ class Client:
         request = Message([0xAA, 0xAA], 2, 132, True, queue, [address, frequency, duty_cycle], direction='out')
         return self.send(request)
 
-    def get_io_di(self):
+    def get_io_di(self, address=None):
+        """
+        Returns (address, level) of the digital input; level 1 = high.
+        Added. address (EIO 1-20) is sent like in the Dobot DLL; the protocol PDF says empty payload.
+        """
         request = Message([0xAA, 0xAA], 2, 133, False, False, [], direction='out')
+        if address is not None:
+            request.raw_params = [address, 0]
         return self.send(request)
 
     def get_io_adc(self):
