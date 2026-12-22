@@ -30,7 +30,7 @@ from serial.tools import list_ports
 
 from .client import Client
 from .exceptions import (DobotAlarmError, DobotConnectionError, DobotPositionError,
-                         DobotTimeoutError, DobotValueError)
+                         DobotProtocolError, DobotTimeoutError, DobotValueError)
 from .types import Pose, Position, Joints, MODE_PTP, GP1, GP2, GP4, GP5
 
 
@@ -112,6 +112,13 @@ def _path(path, absolute):
         for name, value in zip(names, point[:3]):
             _number(f"{name} of path point {i}", value)
     return points
+
+
+def _check_eio(address):
+    """Added. Return address if it is a valid EIO address (1-20), else raise DobotValueError."""
+    if not isinstance(address, int) or isinstance(address, bool) or not 1 <= address <= 20:
+        raise DobotValueError(f"Invalid EIO address {address!r}: use an integer from 1 to 20.")
+    return address
 
 
 class Dobot:
@@ -597,6 +604,26 @@ class Dobot:
         Returns (r, g, b) as detected by the color sensor on the given port, e.g. (1, 0, 0) = red.
         """
         return self.client.get_color_sensor(_port(port))
+
+# ----- I/O -----
+    IO_DI = 3    # IOFunctionDI in set_io_multiplexing()
+
+    def io_di_enable(self, address):
+        """
+        Added. Configure EIO address (1-20) as digital input; needed once before get_io_di().
+        """
+        self.client.set_io_multiplexing(_check_eio(address), self.IO_DI, queue=False)
+
+    def get_io_di(self, address):
+        """
+        Added. Returns True if the digital input on EIO address (1-20) is high.
+        """
+        result = self.client.get_io_di(_check_eio(address))
+        if result[0] != address:
+            raise DobotProtocolError(
+                f"Invalid response from the Dobot: digital input of EIO {result[0]}, expected {address}.",
+                message_id=133)
+        return result[1] == 1
 
 # ----- Jog -----
     _JOG = {'x': (1, 2), 'y': (3, 4), 'z': (5, 6), 'r': (7, 8)}
