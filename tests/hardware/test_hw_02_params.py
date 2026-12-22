@@ -71,6 +71,19 @@ class TestPointToPointParams(ParamTestCase):
                        self.client.set_point_to_point_jump2_params, (6.0, 7.0, 8.0))
 
 
+class TestEndEffectorParams(ParamTestCase):
+    """End effector offsets and auto leveling result (non-queued commands)."""
+
+    def test_end_effector_params(self):
+        """End effector offsets (x, y, z) can be set and read back."""
+        self.roundtrip(self.client.get_end_effector_params,
+                       self.client.set_end_effector_params, (55.0, 1.0, 2.0))
+
+    def test_auto_leveling_result(self):
+        """get_auto_leveling() returns one float (no leveling is started)."""
+        self.assertIsInstance(self.client.get_auto_leveling(), float)
+
+
 class TestContinuousAndArcParams(ParamTestCase):
     """Continuous path (CP) and arc parameters."""
 

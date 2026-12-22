@@ -409,18 +409,45 @@ class TestErrors(ClientTestCase):
         self.assertIn("expected 4", str(ctx.exception))
 
 
-class TestKnownBugs(ClientTestCase):
+class TestFixedParsers(ClientTestCase):
     """
-    Tests for known bugs in the Client implementation.
+    Commands that failed before the parser fixes (IDs 32, 60, 155, 156, non-queued setters).
     """
 
-    @pytest.mark.xfail(strict=True, raises=struct.error, reason="Parser ID 60 packs 4 floats, method passes 3")
     def test_set_end_effector_params(self):
         """
         set_end_effector_params() sends the three offsets as floats.
         """
         self.client.set_end_effector_params(1.0, 2.0, 3.0)
         self.assertEqual(self.fake.last, Frame(60, True, False, floats(1, 2, 3)))
+
+    def test_set_wifi_gateway_and_dns(self):
+        """
+        set_wifi_gateway() and set_wifi_dns() send the 4 address bytes.
+        """
+        self.client.set_wifi_gateway(0, 192, 168, 1, 1)
+        self.assertEqual(self.fake.last, Frame(155, True, False, [192, 168, 1, 1]))
+        self.client.set_wifi_dns(0, 8, 8, 8, 8)
+        self.assertEqual(self.fake.last, Frame(156, True, False, [8, 8, 8, 8]))
+
+    def test_non_queued_setter_with_empty_response(self):
+        """
+        A non-queued setter with an empty response returns [] instead of failing.
+        """
+        self.assertEqual(self.client.set_handheld_teaching_mode(1), [])
+
+    def test_get_auto_leveling(self):
+        """
+        get_auto_leveling() returns the single float result.
+        """
+        self.fake.responses[32] = floats(0.5)
+        self.assertEqual(self.client.get_auto_leveling(), 0.5)
+
+
+class TestKnownBugs(ClientTestCase):
+    """
+    Tests for known bugs in the Client implementation.
+    """
 
     @pytest.mark.xfail(strict=True, raises=struct.error,
                        reason="Parser ID 89 expects 6 values (Bfffff), method passes 3")
@@ -429,24 +456,6 @@ class TestKnownBugs(ClientTestCase):
         set_point_to_point_sliding_rail_po_command() can be sent.
         """
         self.client.set_point_to_point_sliding_rail_po_command(50, 1, 1)
-
-    @pytest.mark.xfail(strict=True, raises=struct.error,
-                       reason="Parser IDs 155/156 expect 4 values, methods pass 5 (incl. use_dhcp)")
-    def test_set_wifi_gateway_and_dns(self):
-        """
-        set_wifi_gateway() and set_wifi_dns() can be sent.
-        """
-        self.client.set_wifi_gateway(0, 0, 192, 168, 1, 1)
-        self.client.set_wifi_dns(0, 0, 8, 8, 8, 8)
-
-    @pytest.mark.xfail(strict=True, raises=DobotProtocolError,
-                       reason="Response to a non-queued setter (rw=1, queued=0) is read with the getter parser; "
-                              "the response has no params -> x[0] fails")
-    def test_non_queued_setter_with_empty_response(self):
-        """
-        A non-queued setter with an empty response does not fail.
-        """
-        self.client.set_handheld_teaching_mode(1)
 
 
 if __name__ == "__main__":

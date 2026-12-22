@@ -32,7 +32,7 @@ GETTER_CASES = {
     13: (floats(100.5), 100.5),
     20: ([0, 0, 0x02] + [0] * 13, 1 << 17),          # 16 bytes -> int bitmask, bit 17 = alarm 0x11
     30: (floats(*F8[:4]), F8[:4]),
-    32: (list(struct.pack("<Bf", 1, 0.5)), (1, 0.5)),
+    32: (floats(0.5), 0.5),
     40: ([1], 1),
     41: ([1], True),
     42: ([0], False),
@@ -180,8 +180,6 @@ class TestSetterParsers(unittest.TestCase):
                 self.assertIsInstance(result, list)
                 self.assertTrue(all(0 <= b <= 255 for b in result))
 
-    @pytest.mark.xfail(strict=True, raises=struct.error,
-                       reason="Bug: ID 60 packs 4 floats, but set_end_effector_params passes 3 (x, y, z)")
     def test_end_effector_params(self):
         """ID 60: end effector offsets (x, y, z) can be packed."""
         self.assertEqual(parsers[60][3]([1.0, 2.0, 3.0]), floats(1, 2, 3))
