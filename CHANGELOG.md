@@ -21,6 +21,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `dobot.py`: `check_alarms()` raises `DobotAlarmError` with the active alarm codes.
 - `dobot.py`: `get_alarm_codes()` returns the active alarm codes as a list (e.g. `[0x11, 0x40]`).
 - `dobot.py`: `Dobot()` without port detects it with `find_port()`.
+- `dobot.py`: `io_di_enable(address)` and `get_io_di(address)` configure and read a digital input (EIO 1-20); invalid address -> `DobotValueError`, response for another address -> `DobotProtocolError`.
+- Pytest marker `io` for hardware tests that change the configuration of an EIO pin.
+- `client.py`: `get_io_di(address)` sends the EIO address (as the Dobot DLL; the protocol PDF says empty payload).
 - `exceptions.py`: `DobotPositionError` (attributes `expected`, `actual`) when the arm stops away from the expected position without an alarm.
 - `dobot.py`: `follow_path()` and `follow_path_relative()` check the end position with `wait=True` and raise `DobotPositionError` if the arm is more than `path_tolerance` (2 mm) away; before, an unfinished path went unnoticed (see Known issues).
 - `tests/unit/test_exceptions.py`: default messages, inheritance and attributes of the exceptions.

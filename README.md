@@ -7,6 +7,7 @@ DobotHub standardization of python library for usage of Dobot Magician and addit
 - Motion: homing, absolute and relative point-to-point moves (joint or straight-line), safe moves (up, across at a safe height, down), path following, jog, speed settings
 - End effectors: gripper, suction cup, laser
 - Peripherals: conveyor belt (speed in mm/s, move by distance), IR sensor (light barrier), color sensor
+- Digital inputs: configure an EIO pin as input and read its level (`io_di_enable()`, `get_io_di()`)
 - Sliding rail kit: enable/disable, read position, speed, absolute/relative moves, jog, combined arm + rail moves
 - Alarm handling (`get_alarms()`, `get_alarm_codes()`, `clear_alarms()`, `check_alarms()`)
 - Error handling: every error is a `DobotError` with a clear message (connection, timeout, invalid response, alarm, position not reached, invalid argument)
@@ -182,6 +183,16 @@ bot = Dobot()
 bot.color_enable()                         # sensor on GP2 (default)
 print(bot.get_color())                     # (r, g, b), e.g. (1, 0, 0) = red, (0, 0, 0) = no color detected
 bot.color_enable(enable=False)
+```
+
+### Example: digital input
+The pins of the extension ports have EIO numbers 1-20 (see the I/O table in the Dobot Magician user guide).
+```python
+from DobotHub.dobot import Dobot
+
+bot = Dobot()
+bot.io_di_enable(14)                       # configure EIO 14 as digital input (once)
+print(bot.get_io_di(14))                   # True = high, False = low
 ```
 
 ### Without installation

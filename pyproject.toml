@@ -24,4 +24,5 @@ markers = [
     "ir: Requires the IR-Sensor (light barrier)",
     "color: Requires the color sensor",
     "rail: Requires the sliding rail kit",
+    "io: Changes the configuration of an EIO pin (DI_ADDRESS in test_hw_05_peripherals.py)",
 ]
